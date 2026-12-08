@@ -1,0 +1,19 @@
+# Cargo build output. A workspace shares one target directory at the root.
+/target
+
+# Rust backup files produced by rustfmt and some editors.
+**/*.rs.bk
+
+# Editor and OS noise.
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Agent tooling state, not part of the application.
+.commandcode/
+
+# Local application data, if the app is ever pointed at the repo.
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
