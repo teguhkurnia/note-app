@@ -63,20 +63,56 @@ pub fn tag_color(name: &str) -> Hsla {
     rgb(shared::theme::tag_color(name))
 }
 
+/// Colors for list markers, cycled by nesting depth.
+///
+/// A marker at depth 0 takes the first color, its children the second, and so
+/// on, wrapping after the last. The hues are distinct enough to read nesting at
+/// a glance in both light and dark themes.
+pub fn marker_colors() -> [Hsla; 4] {
+    [
+        rgb_to_hsla(0x3b82f6), // blue
+        rgb_to_hsla(0xf59e0b), // amber
+        rgb_to_hsla(0x10b981), // green
+        rgb_to_hsla(0xa855f7), // purple
+    ]
+}
+
 /// Applies the light theme and typography the reference design assumes.
 pub fn init(cx: &mut App) {
     Theme::change(ThemeMode::Light, None, cx);
+
+    // Pick families that are actually installed. A theme font family set to a
+    // name the platform does not have is used as-is with no fallback, so every
+    // weight/style lookup (bold 700, italic) fails and those runs draw in the
+    // regular face — text that should be bold or italic looks unchanged.
+    let installed = cx.text_system().all_font_names();
+    let ui_font = installed_family(&installed, &["Noto Sans", "Helvetica Neue", "Arial"]);
+    let mono_font = installed_family(&installed, &["JetBrains Mono", "Menlo", "Monaco"]);
 
     Theme::update(cx, |theme| {
         theme.font_size = px(14.);
         theme.radius = px(6.);
         theme.radius_lg = px(10.);
-        // `.SystemUIFont` has no concrete family behind it on most Linux
-        // desktops, so pin a real one. GPUI falls back to another installed
-        // monospace family when this is missing (see the mono doc comment).
-        theme.font_family = "Noto Sans".into();
-        theme.mono_font_family = "JetBrains Mono".into();
+        // `installed_family` only returns a name when it is present, so a
+        // missing font never becomes an unresolvable explicit family.
+        if let Some(font) = ui_font {
+            theme.font_family = font;
+        }
+        if let Some(font) = mono_font {
+            theme.mono_font_family = font;
+        }
     });
+}
+
+/// The first of `candidates` that is installed, or `None` when none are.
+///
+/// Returns `None` so the caller leaves the theme's own default in place, which
+/// the component resolves to an installed family on its own.
+fn installed_family(installed: &[String], candidates: &[&str]) -> Option<gpui_kit::SharedString> {
+    candidates
+        .iter()
+        .find(|name| installed.iter().any(|have| have.eq_ignore_ascii_case(name)))
+        .map(|name| gpui_kit::SharedString::from(*name))
 }
 
 /// Convenience accessors so views read like the design instead of repeating

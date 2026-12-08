@@ -4,6 +4,7 @@
 //! keep a derived SQLite index in step, and answer list/search/count queries.
 //! A shell (desktop, mobile, web) only has to render what this crate returns.
 
+pub mod assets;
 pub mod emoji;
 pub mod language;
 pub mod markdown;

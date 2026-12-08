@@ -490,6 +490,26 @@ impl Index {
             .map_err(db_err)?;
         Ok(())
     }
+
+    /// Renames a notebook. The id (slug) stays fixed, so notes that reference
+    /// it by `notebook:` need no rewriting.
+    pub fn rename_notebook(&self, id: &NotebookId, name: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE notebooks SET name = ?2 WHERE id = ?1",
+                params![id.as_str(), name],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Removes a notebook row. Callers reassign its notes first.
+    pub fn remove_notebook(&self, id: &NotebookId) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM notebooks WHERE id = ?1", params![id.as_str()])
+            .map_err(db_err)?;
+        Ok(())
+    }
 }
 
 fn db_err(err: rusqlite::Error) -> Error {

@@ -13,10 +13,15 @@ pub struct SuggestionRow {
     /// Optional glyph shown before the lead, e.g. the emoji itself. Emoji rows
     /// would be unreadable as a shortcode alone.
     pub glyph: Option<SharedString>,
+    /// Optional icon drawn before the lead, e.g. the link glyph on paste rows.
+    pub icon: Option<gpui_kit::assets::IconName>,
     /// Short token on the left, e.g. `task` or `rust`.
     pub lead: SharedString,
     /// Longer description on the right, e.g. `Task item` or `Rust`.
     pub detail: SharedString,
+    /// When set, the detail is right-aligned as a monospace preview (the link
+    /// formats show their Markdown shape this way).
+    pub preview: bool,
 }
 
 /// Everything the popup needs to draw itself.
@@ -29,4 +34,7 @@ pub struct SuggestionSpec {
     pub selected: usize,
     /// Width of the lead column, so a longer token list stays aligned.
     pub lead_w: f32,
+    /// Width of the whole popup. Link rows carry a label plus a Markdown preview
+    /// and need more room than the command and emoji lists.
+    pub width: f32,
 }

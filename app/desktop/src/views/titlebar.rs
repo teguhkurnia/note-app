@@ -13,11 +13,12 @@ use crate::theme::AppColors as _;
 
 /// App chrome: brand on the left, window actions on the right.
 pub fn render(
-    _workspace: &Workspace,
+    workspace: &Workspace,
     _window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement {
     let theme = cx.theme();
+    let focus_mode = workspace.focus_mode;
 
     TitleBar::new()
         .child(
@@ -33,6 +34,26 @@ pub fn render(
                         .tooltip("Toggle sidebar")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.toggle_sidebar(cx);
+                        })),
+                )
+                .child(
+                    // Focus mode hides both side columns so only the editor
+                    // remains. The icon flips to reflect leaving it.
+                    Button::new("toggle-focus")
+                        .ghost()
+                        .xsmall()
+                        .icon(if focus_mode {
+                            IconName::Minimize
+                        } else {
+                            IconName::Focus
+                        })
+                        .tooltip(if focus_mode {
+                            "Exit focus mode"
+                        } else {
+                            "Focus mode"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_focus_mode(cx);
                         })),
                 )
                 .child(

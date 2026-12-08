@@ -11,11 +11,17 @@ slash-command / language-autocomplete suggestions while you type.
 
 **Editing**
 
-- Markdown source editor with syntax highlighting (`syntect`, 155 languages)
-- Live rendered preview, or side-by-side split view
+- Markdown source editor with incremental syntax highlighting (`tree-sitter`),
+  so typing only re-parses the changed region instead of the whole document
+- Fenced code blocks in the preview are highlighted for the tree-sitter grammar
+  set (Rust, Python, JS/TS, Go, C/C++, and more)
+- Live rendered preview, or side-by-side split view whose scroll position follows
+  the source editor proportionally
 - Three view modes: Edit, Split, Preview, switched from the header
 - Selection toolbar: select text and a formatting bar appears above it
-  (bold, italic, strikethrough, code, link, bullet, task, quote)
+  (bold, italic, strikethrough, code, link, bullet, task, quote). The inline
+  markers are a *toggle*: click once to wrap, again to unwrap, so repeated clicks
+  never stack `****text****`
 - Autosave with a 400 ms debounce, flushed again when the window closes
 
 **Suggestions**
@@ -29,6 +35,8 @@ slash-command / language-autocomplete suggestions while you type.
 **Organising**
 
 - Sidebar with notebooks, the four note statuses, tags, and trash
+- Rename or delete notebooks from the sidebar's right-click menu; a delete moves
+  its notes into Inbox first, and Inbox itself cannot be deleted
 - Filterable virtualised note list with excerpt, relative time, and task progress
 - Status dropdown, notebook dropdown, tag chips with removal
 - Soft delete to trash, restore, or delete permanently
@@ -170,13 +178,72 @@ heading, its id is derived from the file name).
 | --- | --- |
 | `secondary-n` | New note, title selected |
 | `secondary-s` | Save now |
+| `secondary-q` | Save and quit |
 | `secondary-f` | Focus the note filter |
 | `secondary-e` | Cycle Edit → Split → Preview |
 | `secondary-\` | Toggle the sidebar |
+| `secondary-shift-f` | Toggle focus mode (hide sidebar and note list) |
 
 While a suggestion popup is open, ↑/↓ move the highlight, Enter applies, Esc
 closes. Those keys are captured before the editor sees them, so the caret does not
 move.
+
+### List continuation
+
+Pressing Enter on a list or quote line starts the next item automatically:
+`- [ ] ` and `- ` repeat their marker, `1. ` increments to `2. `, and `> `
+continues the quote (nesting depth is preserved). Indentation carries over. On an
+empty item, Enter removes the marker and ends the list instead. Shift+Enter always
+inserts a plain newline.
+
+### Smart indent
+
+Tab and Shift+Tab move the caret's list item one nesting level deeper or
+shallower, snapped to the canonical two-space level, and the surrounding ordered
+list renumbers itself. On a non-list line Tab falls through to the editor, so it
+still inserts an indent. List markers are tinted by nesting depth (blue, amber,
+green, purple) so structure reads at a glance; the colours are decorations, not
+text, so they never affect the saved Markdown.
+
+### Tables
+
+`/table` inserts a two-column pipe table, and writing one by hand is just as
+quick — Enter does the structural work:
+
+- Type a header row, e.g. `| Name | Age`, then Enter. The row's missing trailing
+  pipe is sealed and a `| --- |` delimiter sized to the header's column count is
+  inserted, followed by a blank body row with the caret in its first cell. So a
+  lone `| Name | Age` + Enter becomes a valid three-line table.
+- Enter anywhere in a formed table appends a new row (matching the current column
+  count); if the caret's row is still open, it is sealed first.
+- Tab and Shift+Tab walk the caret between cells; Tab past the last cell adds a
+  row.
+
+Fenced code blocks are left alone, so a code sample that happens to contain pipes
+is not mistaken for a table.
+
+### Smart link pasting
+
+Paste a bare http(s) URL and the editor inserts it, then opens a menu of link
+formats: plain URL, `[Title](url)`, `[](url)` with the caret placed inside the
+label, and `<url>`. The page `<title>` is fetched in the background over a real
+HTTP client and fills in the "With page title" row when it arrives — focus never
+leaves the editor. Esc leaves the URL as plain text; anything that is not a single
+URL pastes normally.
+
+### Images
+
+Paste an image from the clipboard or drop an image file onto the editor and it is
+stored under the data directory's `assets/` folder, named by a hash of its bytes,
+then inserted as `![](assets/<hash>.<ext>)`. Identical images are stored once.
+Notes reference assets by that relative path, which the preview resolves back to
+the file; remote and data URLs still render through the normal loader.
+
+Images resize from Markdown using Marp's alt-text syntax — `![w:200px](…)`,
+`![h:120](…)`, `![Diagram w:50%](…)` — and the caption is preserved. With the
+caret inside an image, a small **Size** toolbar floats above it offering Auto,
+Small (30%), Half (50%), and Full (100%); choosing one rewrites only the alt text.
+Bare numbers are pixels; percentages are relative to the available width.
 
 ## Design notes
 
@@ -190,15 +257,80 @@ data there to lose.
 **Task progress and excerpts are computed, never stored in frontmatter.** Two
 sources of truth for the same fact drift apart.
 
+**Images are content-addressed assets, not note-relative files.** Paste and drop
+write to `<data>/assets/<hash>.<ext>` (`note_core::assets`) and the note stores the
+relative `assets/…` path, so notes stay portable and identical images dedupe. The
+preview maps that path back to disk through a `MarkdownPlugin` (`ImageSizePlugin`)
+that also renders Marp `w:`/`h:` sizing the built-in renderer ignores. That plugin
+is *block-level*: it claims a paragraph only when it holds a single sized image
+and renders it in a `w_full` block, because the inline path measures images at
+max-content and a `50%` width would not resolve there. Unsized images and images
+sharing a line with text fall through to the built-in renderer. The resize toolbar
+only rewrites alt text, so it never changes the saved URL.
+
+**List structure is derived from the text, never stored.** `note_core::markdown`
+parses markers for continuation, smart indent, renumbering, and marker colouring
+from the body itself. Marker colour is a `TextDecoration` collection on the editor,
+rebuilt after each change; it never touches the saved Markdown. Structural edits
+(indent/outdent) are applied as a minimal splice (`splice_edit`) so undo history
+and scroll position survive — a whole-document `set_value` would reset both.
+
 **Checkbox interaction lives in two places on purpose.** Clicking a checkbox in the
-preview uses the renderer's `on_task_toggle`; clicking anywhere on a task line in
-the editor uses `task_toggle_at_offset`. The preview path additionally needs
+preview uses the renderer's `on_task_toggle`; clicking the `[ ]`/`[x]` marker in the
+editor uses `task_toggle_at_offset`. Only the marker toggles — a click on the task
+text falls through so the caret lands there. The preview path additionally needs
 `TextSelectionLayer` as a sibling of the text view, or the checkbox click loses to
 text selection and never fires.
 
 **The suggestion popup is one widget.** `ActiveMenu::spec()` turns any of the three
 menus into a `SuggestionSpec`, and the renderer knows nothing about commands,
 languages, or emoji. Adding a fourth trigger means adding a variant and an adapter.
+
+**Split view scroll is proportional and bidirectional.** The source editor owns a
+scroll position the app can read (`scroll_y_f64`), and the preview's scroll area
+tracks a `ScrollHandle` the workspace holds (`preview_scroll`), so no built-in
+scrollbar wrapper is used.
+
+- Editor → preview: the editor's notify (which already fires on scroll) runs
+  `sync_preview_scroll`, mapping the editor's offset to a 0–1 fraction of its
+  scrollable range (`note_core::markdown::scroll_fraction`) and setting the
+  preview to the same fraction of its range.
+- Preview → editor: the preview's `on_scroll` runs `sync_editor_scroll` (deferred
+  one frame, so the event's delta has settled), mapping the preview's fraction
+  back onto the editor via `offset_for_fraction`.
+
+Proportional, not line-locked, because the two sides wrap and lay out at
+different heights; mapping by fraction keeps top aligned to top and bottom to
+bottom.
+
+The two directions cannot fight, which is what keeps preview scrolling smooth:
+programmatically setting the preview handle does not emit a scroll event, and
+`sync_preview_scroll` ignores the editor notify its own push caused. That guard
+has to account for a GPUI detail — `set_scroll_y_f64` is *deferred*, so the
+editor notifies twice: once before layout still reporting the old offset, then
+again with the requested one. `pending_editor_sync` stores `(old, requested)` and
+swallows both; treating the stale first notify as a real scroll is what made the
+preview jitter (it got pushed back a frame, then forward). Any offset matching
+neither is a genuine user scroll and clears the guard, so it never locks out.
+
+**Theme fonts must be installed families.** A `font_family` the platform does not
+have is used as-is with no fallback, so every weight/style lookup (bold 700,
+italic) fails and that text draws in the regular face — which is why pinned-but-
+uninstalled fonts made preview bold/italic look unrendered. `theme::init` only
+names a family it finds in `text_system().all_font_names()`, preferring the
+design's fonts and falling back to an installed one; when none match it leaves the
+component's own default, which it resolves to an installed family.
+
+**Source highlighting is tree-sitter, not syntect.** syntect has no incremental
+mode, so gpui-component re-parsed the entire document on every keystroke. Its
+Markdown grammar under the `fancy-regex` backend measured ~48 ms per keystroke on
+a 2 KB note and ~150 ms on 30 KB — the typing lag. tree-sitter parses
+incrementally (0.3–7 ms on the same sizes) and, once it is enabled,
+gpui-component disables syntect entirely. The `tree-sitter-languages` feature is
+on so preview code fences keep their colours. The fence *language picker*
+(`note_core::language`) is independent: it still lists the broad syntect grammar
+set, because every one of those names is a valid fence token even where no
+tree-sitter grammar colourises it.
 
 **Popups are positioned from window coordinates, so they render at the root.**
 Any deeper, `left`/`top` become relative to an ancestor and the popup drifts away

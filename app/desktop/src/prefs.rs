@@ -19,8 +19,10 @@ pub mod actions {
         [
             NewNote,
             SaveNote,
+            Quit,
             FocusFilter,
             ToggleSidebar,
+            ToggleFocusMode,
             ToggleEditorMode,
             SlashConfirm,
             SlashUp,
@@ -64,8 +66,10 @@ pub fn bind_keys(cx: &mut App) {
     let bindings = [
         ("secondary-n", Box::new(NewNote) as Box<dyn Action>),
         ("secondary-s", Box::new(SaveNote)),
+        ("secondary-q", Box::new(Quit)),
         ("secondary-f", Box::new(FocusFilter)),
         ("secondary-\\", Box::new(ToggleSidebar)),
+        ("secondary-shift-f", Box::new(ToggleFocusMode)),
         ("secondary-e", Box::new(ToggleEditorMode)),
     ];
 

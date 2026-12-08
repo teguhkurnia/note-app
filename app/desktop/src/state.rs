@@ -18,6 +18,67 @@ pub enum ActiveMenu {
     Slash(SlashMenu),
     Language(LanguageMenu),
     Emoji(EmojiMenu),
+    /// The link-format menu shown after pasting a bare URL.
+    Link(LinkMenu),
+}
+
+/// Where the image size toolbar sits and which image it edits.
+#[derive(Clone)]
+pub struct ImageToolbar {
+    /// Window-space anchor: the caret row's left/top, so the bar floats above it.
+    pub anchor: gpui_kit::Point<gpui_kit::Pixels>,
+    /// The alt text's byte range, which the preset rewrites.
+    pub alt_range: std::ops::Range<usize>,
+    /// Current caption with specifiers stripped, so resizing keeps it.
+    pub caption: String,
+    /// Preset matching the image's current width, highlighted in the bar.
+    pub current: note_core::markdown::ImagePreset,
+}
+
+/// The state of the "paste URL as" menu.
+pub struct LinkMenu {
+    /// The pasted URL, which every format links to.
+    pub url: String,
+    /// The page title, fetched in the background; `None` until it arrives or
+    /// when the fetch fails.
+    pub title: Option<String>,
+    /// Which format is highlighted.
+    pub selected: usize,
+    /// Buffer row the paste started on, so the popup sits under it.
+    pub row: usize,
+    /// Caret offset the paste landed at, so applying a format rewrites exactly
+    /// the inserted URL.
+    pub paste_start: usize,
+    pub paste_end: usize,
+}
+
+impl LinkMenu {
+    pub fn new(url: String, row: usize, paste_start: usize, paste_end: usize) -> Self {
+        Self {
+            url,
+            title: None,
+            selected: 1, // "With page title" is the common choice.
+            row,
+            paste_start,
+            paste_end,
+        }
+    }
+
+    /// A compact stand-in for the URL in the preview column, since the full URL
+    /// rarely fits.
+    fn sample_url(&self) -> String {
+        const MAX: usize = 18;
+        if self.url.chars().count() <= MAX {
+            self.url.clone()
+        } else {
+            let head: String = self.url.chars().take(MAX - 1).collect();
+            format!("{head}…")
+        }
+    }
+
+    pub fn current(&self) -> note_core::markdown::LinkFormat {
+        note_core::markdown::LinkFormat::ALL[self.selected.min(3)]
+    }
 }
 
 /// The state of the `:name:` emoji menu.
@@ -61,12 +122,15 @@ impl ActiveMenu {
                     .iter()
                     .map(|command| SuggestionRow {
                         glyph: None,
+                        icon: None,
                         lead: command.name.into(),
                         detail: command.description.into(),
+                        preview: false,
                     })
                     .collect(),
                 selected: menu.selected,
                 lead_w: 84.,
+                width: 340.,
             },
             Self::Language(menu) => SuggestionSpec {
                 header: format!("``{}", menu.trigger.query),
@@ -76,12 +140,15 @@ impl ActiveMenu {
                     .iter()
                     .map(|language| SuggestionRow {
                         glyph: None,
+                        icon: None,
                         lead: language.name.clone().into(),
                         detail: language.title.clone().into(),
+                        preview: false,
                     })
                     .collect(),
                 selected: menu.selected,
                 lead_w: 150.,
+                width: 340.,
             },
             Self::Emoji(menu) => SuggestionSpec {
                 header: format!(":{}", menu.trigger.query),
@@ -91,13 +158,48 @@ impl ActiveMenu {
                     .iter()
                     .map(|emoji| SuggestionRow {
                         glyph: Some(emoji.glyph.clone().into()),
+                        icon: None,
                         lead: format!(":{}:", emoji.shortcode).into(),
                         detail: emoji.name.clone().into(),
+                        preview: false,
                     })
                     .collect(),
                 selected: menu.selected,
                 // Wider: the glyph sits before the shortcode column.
                 lead_w: 130.,
+                width: 340.,
+            },
+            Self::Link(menu) => SuggestionSpec {
+                header: format!("Paste {} as", menu.url),
+                row: menu.row,
+                rows: note_core::markdown::LinkFormat::ALL
+                    .iter()
+                    .map(|format| {
+                        // Until the background fetch resolves, the titled row
+                        // shows that it is still loading rather than a URL label.
+                        let loading_title = *format == note_core::markdown::LinkFormat::Titled
+                            && menu.title.is_none();
+                        let detail = if loading_title {
+                            format!("[Loading…]({})", menu.sample_url())
+                        } else {
+                            note_core::markdown::render_link(
+                                &menu.sample_url(),
+                                menu.title.as_deref(),
+                                *format,
+                            )
+                        };
+                        SuggestionRow {
+                            glyph: None,
+                            icon: Some(gpui_kit::assets::IconName::Link),
+                            lead: format.label().into(),
+                            detail: detail.into(),
+                            preview: true,
+                        }
+                    })
+                    .collect(),
+                selected: menu.selected,
+                lead_w: 168.,
+                width: 420.,
             },
         }
     }
@@ -112,6 +214,7 @@ impl ActiveMenu {
             Self::Slash(menu) => format!("/{}", menu.trigger.query),
             Self::Language(menu) => format!("``{}", menu.trigger.query),
             Self::Emoji(menu) => format!(":{}", menu.trigger.query),
+            Self::Link(menu) => format!("Paste {} as", menu.url),
         }
     }
 
@@ -123,6 +226,7 @@ impl ActiveMenu {
             (Self::Slash(_), Self::Slash(_))
                 | (Self::Language(_), Self::Language(_))
                 | (Self::Emoji(_), Self::Emoji(_))
+                | (Self::Link(_), Self::Link(_))
         )
     }
 
@@ -131,6 +235,7 @@ impl ActiveMenu {
             Self::Slash(menu) => menu.selected,
             Self::Language(menu) => menu.selected,
             Self::Emoji(menu) => menu.selected,
+            Self::Link(menu) => menu.selected,
         }
     }
 
@@ -139,6 +244,7 @@ impl ActiveMenu {
             Self::Slash(menu) => menu.matches.len(),
             Self::Language(menu) => menu.matches.len(),
             Self::Emoji(menu) => menu.matches.len(),
+            Self::Link(_) => note_core::markdown::LinkFormat::ALL.len(),
         }
     }
 
@@ -154,6 +260,7 @@ impl ActiveMenu {
             Self::Slash(menu) => menu.selected = next,
             Self::Language(menu) => menu.selected = next,
             Self::Emoji(menu) => menu.selected = next,
+            Self::Link(menu) => menu.selected = next,
         }
     }
 
@@ -163,6 +270,7 @@ impl ActiveMenu {
             Self::Slash(menu) => menu.selected = index,
             Self::Language(menu) => menu.selected = index,
             Self::Emoji(menu) => menu.selected = index,
+            Self::Link(menu) => menu.selected = index,
         }
     }
 }
@@ -222,12 +330,48 @@ impl SidebarSelection {
     }
 }
 
+/// The smallest single-range edit that turns `old` into `new`: the byte range to
+/// replace and its replacement text. Used so structural edits keep the editor's
+/// undo history and scroll position instead of being a whole-document reset.
+fn splice_edit(old: &str, new: &str) -> (std::ops::Range<usize>, String) {
+    let old_bytes = old.as_bytes();
+    let new_bytes = new.as_bytes();
+
+    // Common prefix, kept on a UTF-8 boundary in both strings.
+    let mut start = 0;
+    while start < old_bytes.len()
+        && start < new_bytes.len()
+        && old_bytes[start] == new_bytes[start]
+        && old.is_char_boundary(start + 1)
+        && new.is_char_boundary(start + 1)
+    {
+        start += 1;
+    }
+    // Common suffix, without crossing the prefix, also on a boundary.
+    let mut end = 0;
+    while end < old_bytes.len() - start
+        && end < new_bytes.len() - start
+        && old_bytes[old_bytes.len() - 1 - end] == new_bytes[new_bytes.len() - 1 - end]
+        && old.is_char_boundary(old_bytes.len() - 1 - end)
+        && new.is_char_boundary(new_bytes.len() - 1 - end)
+    {
+        end += 1;
+    }
+
+    let old_end = old_bytes.len() - end;
+    let new_end = new_bytes.len() - end;
+    (start..old_end, new[start..new_end].to_string())
+}
+
 /// The open note being edited, with its editor state and autosave task.
 pub struct OpenNote {
     pub note: Note,
     pub editor: Entity<EditorState>,
     dirty: bool,
     save_task: Option<Task<()>>,
+    /// Owns the list-marker colour collection. Kept so the decorations survive;
+    /// dropping it would release them.
+    marker_decorations: Option<gpui_kit::component::input::TextDecorationCollection>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -247,18 +391,22 @@ impl OpenNote {
             }
         });
 
-        Self {
+        let mut this = Self {
             note,
             editor,
             dirty: false,
             save_task: None,
+            marker_decorations: None,
             _subscriptions: vec![subscription],
-        }
+        };
+        this.recolor_markers(cx);
+        this
     }
 
     /// Pulls the current editor text into the note and schedules a save.
     fn on_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.note.body = self.editor.read(cx).value().to_string();
+        self.recolor_markers(cx);
         self.schedule_save(window, cx);
         cx.notify();
     }
@@ -346,23 +494,32 @@ impl OpenNote {
         cx.notify();
     }
 
-    /// Wraps the selection in `marker`, or inserts an empty pair and puts the
-    /// caret between them so the user can type immediately.
+    /// Toggles `marker` around the selection: wraps it, or unwraps it when the
+    /// selection already carries the marker. With nothing selected, inserts an
+    /// empty pair and puts the caret between them. Toggling is what keeps the
+    /// floating toolbar from stacking markers (`********text********`).
     pub fn wrap_selection(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.editor.clone();
         editor.update(cx, |state, cx| {
             let selection = state.selected_range();
-            let selected = state.value()[selection.clone()].to_string();
             let signed = state.is_selection_reversed();
+            let body = state.value().to_string();
 
-            if selected.is_empty() {
-                state.insert(format!("{marker}{marker}"), window, cx);
-                let caret = selection.start + marker.len();
-                state.set_selected_range(caret..caret, cx);
-            } else {
-                state.replace(format!("{marker}{selected}{marker}"), window, cx);
-                let start = selection.start + marker.len();
-                state.set_selected_range_with_direction(start..start + selected.len(), signed, cx);
+            match note_core::markdown::toggle_inline_marker(&body, selection, marker) {
+                note_core::markdown::InlineEdit::Insert { at, text, caret } => {
+                    state.set_selected_range(at..at, cx);
+                    state.replace(text.as_str(), window, cx);
+                    state.set_selected_range(caret..caret, cx);
+                }
+                note_core::markdown::InlineEdit::Replace {
+                    range,
+                    text,
+                    selection,
+                } => {
+                    state.set_selected_range(range, cx);
+                    state.replace(text.as_str(), window, cx);
+                    state.set_selected_range_with_direction(selection, signed, cx);
+                }
             }
         });
         // Pull the new text into the note right away so the preview follows.
@@ -390,6 +547,7 @@ impl OpenNote {
         let body = self.note.body.clone();
         self.editor
             .update(cx, |state, cx| state.set_value(body, window, cx));
+        self.recolor_markers(cx);
         self.dirty = true;
         self.flush(cx);
         cx.notify();
@@ -417,6 +575,127 @@ impl OpenNote {
         self.note.body = self.editor.read(cx).value().to_string();
         self.schedule_save(window, cx);
         cx.notify();
+    }
+
+    /// Continues the list, quote, or action item the caret sits on when Enter
+    /// is pressed. Returns `false` when the line is ordinary prose, so the
+    /// caller lets the editor insert a plain newline.
+    ///
+    /// The next item reuses the current indentation and marker; an ordered
+    /// item increments its number. On an empty item the marker is removed
+    /// instead, which ends the list the way Markdown editors do.
+    pub fn continue_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let editor = self.editor.clone();
+        let mut handled = false;
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let caret = state.cursor();
+            match note_core::markdown::continuation_at(&text, caret) {
+                Some(note_core::markdown::Continuation::Insert(text)) => {
+                    state.replace(text.as_str(), window, cx);
+                    handled = true;
+                }
+                Some(note_core::markdown::Continuation::Remove(range)) => {
+                    state.set_selected_range(range, cx);
+                    state.replace("", window, cx);
+                    handled = true;
+                }
+                Some(note_core::markdown::Continuation::Edit { range, text, caret }) => {
+                    state.set_selected_range(range, cx);
+                    state.replace(text.as_str(), window, cx);
+                    state.set_selected_range(caret..caret, cx);
+                    handled = true;
+                }
+                None => {}
+            }
+        });
+        handled
+    }
+
+    /// Indents (`direction > 0`) or outdents the caret's list item by one level,
+    /// renumbering the list afterward. Returns `false` when the caret is not on a
+    /// list item, so the caller can fall back to the editor's own Tab handling.
+    pub fn indent_list_item(
+        &mut self,
+        direction: i8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let editor = self.editor.clone();
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let caret = state.cursor();
+            let Some((new_text, new_caret)) =
+                note_core::markdown::smart_indent(&text, caret, direction)
+            else {
+                return false;
+            };
+            // Apply as a minimal splice so undo history and the scroll position
+            // survive; `set_value` would reset both.
+            let (range, replacement) = splice_edit(&text, &new_text);
+            state.set_selected_range(range, cx);
+            state.replace(replacement, window, cx);
+            state.set_selected_range(new_caret..new_caret, cx);
+            true
+        })
+    }
+
+    /// Moves the caret between table cells on Tab / Shift+Tab, growing the table
+    /// when Tab runs off the last cell. Returns `false` when the caret is not in
+    /// a table, so the caller falls back to list indent or the editor's Tab.
+    pub fn table_tab(
+        &mut self,
+        direction: i8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let editor = self.editor.clone();
+        editor.update(cx, |state, cx| {
+            let text = state.value().to_string();
+            let caret = state.cursor();
+            let Some(nav) = note_core::markdown::table_tab(&text, caret, direction) else {
+                return false;
+            };
+            state.set_selected_range(nav.range, cx);
+            if !nav.text.is_empty() {
+                state.replace(nav.text.as_str(), window, cx);
+            }
+            state.set_selected_range(nav.caret..nav.caret, cx);
+            true
+        })
+    }
+
+    /// Repaints the editor's list markers so each nesting level has its own
+    /// colour. Cheap and idempotent; called after every body change.
+    pub fn recolor_markers(&mut self, cx: &mut Context<Self>) {
+        let colors = crate::theme::marker_colors();
+        let body = self.editor.read(cx).value().to_string();
+        let decorations = note_core::markdown::marker_spans(&body)
+            .into_iter()
+            .map(|span| {
+                let color = colors[span.depth % colors.len()];
+                gpui_kit::component::input::TextDecoration::new(
+                    span.range,
+                    gpui_kit::HighlightStyle {
+                        color: Some(color),
+                        font_weight: Some(gpui_kit::FontWeight::SEMIBOLD),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+
+        // Replace the whole collection each time; reuse the handle when present
+        // so decorations do not accumulate.
+        match &self.marker_decorations {
+            Some(collection) => collection.set(decorations, cx),
+            None => {
+                let collection = self.editor.update(cx, |state, cx| {
+                    state.create_decorations_collection(decorations, cx)
+                });
+                self.marker_decorations = Some(collection);
+            }
+        }
     }
 
     /// Toggles a line prefix (`- `, `- [ ] `, `> `, `1. `) on every selected
@@ -624,6 +903,19 @@ pub struct Workspace {
     suppress_suggestion_once: bool,
     /// Scroll state of the suggestion popup, shared by both menus.
     pub suggestion_scroll: ScrollHandle,
+    /// Scroll state of the rendered preview. In Split view this follows the
+    /// source editor's scroll position proportionally.
+    pub preview_scroll: ScrollHandle,
+    /// Set while the preview has just scrolled the editor, so the editor's
+    /// resulting notifies are not mistaken for the user scrolling the editor.
+    ///
+    /// `set_scroll_y_f64` is deferred: the first notify still reports the old
+    /// offset, and only after the next layout does it report the offset we asked
+    /// for. Driving the preview from that stale echo yanks it back, then forward
+    /// — the visible jitter. Holds `(old, requested)`; a notify matching either
+    /// is swallowed, while any other offset is a real move and clears the guard,
+    /// so it can never lock out.
+    pending_editor_sync: std::cell::Cell<Option<(f64, f64)>>,
     /// Kept alive so the editor's changes keep feeding `refresh_slash`.
     slash_subscription: Option<Subscription>,
     /// Kept alive so selection changes reposition the selection toolbar.
@@ -634,6 +926,9 @@ pub struct Workspace {
     /// Where the selection toolbar should appear: the top-left of the selected
     /// text, in window coordinates. `None` when nothing is selected.
     pub selection_anchor: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    /// Where the image size toolbar should appear, and what image it targets.
+    /// `None` when the caret is not inside an image.
+    pub image_toolbar: Option<ImageToolbar>,
     /// Height of the window content area, recorded each frame. The slash menu
     /// uses it to decide whether it fits below the active line.
     pub window_height: gpui_kit::Pixels,
@@ -641,6 +936,13 @@ pub struct Workspace {
     pub sidebar_width: f32,
     pub list_width: f32,
     pub sidebar_collapsed: bool,
+    /// Focus mode hides both the sidebar and the note list, leaving only the
+    /// editor. Independent of `sidebar_collapsed`, which it overrides while on.
+    pub focus_mode: bool,
+    /// Inline notebook rename: the notebook being renamed, if any. The row shows
+    /// `notebook_input` in place of its label while this is `Some`.
+    pub renaming_notebook: Option<NotebookId>,
+    pub notebook_input: Entity<gpui_kit::component::input::InputState>,
     query: String,
     _subscriptions: Vec<Subscription>,
     filter_task: Option<Task<()>>,
@@ -663,6 +965,9 @@ impl Workspace {
         let tag_input = cx.new(|cx| {
             gpui_kit::component::input::InputState::new(window, cx).placeholder("Add tag…")
         });
+        let notebook_input = cx.new(|cx| {
+            gpui_kit::component::input::InputState::new(window, cx).placeholder("Notebook name")
+        });
 
         let filter_sub =
             cx.subscribe_in(&filter_input, window, |this, state, event, window, cx| {
@@ -681,6 +986,18 @@ impl Workspace {
                 this.commit_tag(tag, window, cx);
             }
         });
+        let notebook_sub = cx.subscribe_in(
+            &notebook_input,
+            window,
+            |this, state, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    let name = state.read(cx).value().to_string();
+                    this.commit_notebook_rename(name, window, cx);
+                }
+                InputEvent::Blur => this.cancel_notebook_rename(cx),
+                _ => {}
+            },
+        );
 
         let config = crate::prefs::Config::load(store(cx).paths());
 
@@ -689,15 +1006,19 @@ impl Workspace {
             filter_input,
             title_input,
             tag_input,
+            notebook_input,
             open: None,
             mode: config.mode(),
             tag_editor_visible: false,
             suppress_suggestion_once: false,
             suggestion_scroll: ScrollHandle::new(),
+            preview_scroll: ScrollHandle::new(),
+            pending_editor_sync: std::cell::Cell::new(None),
             slash_subscription: None,
             selection_subscription: None,
             focus_handle: cx.focus_handle(),
             selection_anchor: None,
+            image_toolbar: None,
             window_height: px(0.),
             sidebar_width: config
                 .sidebar_width
@@ -706,8 +1027,10 @@ impl Workspace {
                 .list_width
                 .unwrap_or(shared::constants::NOTE_LIST_WIDTH),
             sidebar_collapsed: false,
+            focus_mode: false,
+            renaming_notebook: None,
             query: String::new(),
-            _subscriptions: vec![filter_sub, title_sub, tag_sub],
+            _subscriptions: vec![filter_sub, title_sub, tag_sub, notebook_sub],
             filter_task: None,
             title_task: None,
             toast: None,
@@ -791,8 +1114,22 @@ impl Workspace {
         }
         self.flush_open(cx);
         self.mode = mode;
+        // The suggestion popup and the selection/image toolbars are anchored to
+        // the source editor, which the preview hides. Drop them so nothing
+        // floats over the rendered note when leaving Edit/Split.
+        if mode == EditorMode::Preview {
+            self.active_menu = None;
+            self.selection_anchor = None;
+            self.image_toolbar = None;
+        }
         self.save_preferences(cx);
         cx.notify();
+    }
+
+    /// Whether the source editor is on screen, and so whether editor-anchored
+    /// popups (the suggestion menu and the floating toolbars) belong.
+    pub fn editor_visible(&self) -> bool {
+        self.mode != EditorMode::Preview
     }
 
     /// Persists panel widths and the editor mode. Cheap: one small file.
@@ -819,6 +1156,24 @@ impl Workspace {
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
         cx.notify();
+    }
+
+    /// Toggles focus mode, which hides the sidebar and the note list so only the
+    /// editor remains. The remembered panel widths survive, so leaving focus
+    /// mode restores the previous layout.
+    pub fn toggle_focus_mode(&mut self, cx: &mut Context<Self>) {
+        self.focus_mode = !self.focus_mode;
+        cx.notify();
+    }
+
+    /// Whether the sidebar column should be drawn: never in focus mode.
+    pub fn sidebar_visible(&self) -> bool {
+        !self.focus_mode && !self.sidebar_collapsed
+    }
+
+    /// Whether the note-list column should be drawn: hidden in focus mode.
+    pub fn note_list_visible(&self) -> bool {
+        !self.focus_mode
     }
 
     /// Creates a note and selects the title so it can be typed over right away.
@@ -942,6 +1297,325 @@ impl Workspace {
             self.selection_anchor = anchor;
             cx.notify();
         }
+
+        // The image size toolbar follows the caret: it appears when the caret is
+        // inside an `![alt](url)`, so resizing never needs a separate selection.
+        let image_toolbar = {
+            let state = editor.read(cx);
+            let caret = state.selected_range().end;
+            let body = state.value().to_string();
+            note_core::markdown::image_at_offset(&body, caret).and_then(|image| {
+                let row = state.text().offset_to_point(caret).row;
+                let current = note_core::markdown::ImagePreset::from_size(&image.size);
+                state.row_bounds(row).map(|bounds| ImageToolbar {
+                    anchor: gpui_kit::point(bounds.origin.x, bounds.origin.y),
+                    alt_range: image.alt_range,
+                    caption: image.size.caption,
+                    current,
+                })
+            })
+        };
+
+        let changed = match (&self.image_toolbar, &image_toolbar) {
+            (None, None) => false,
+            (Some(_), None) | (None, Some(_)) => true,
+            (Some(a), Some(b)) => a.alt_range != b.alt_range || a.current != b.current,
+        };
+        if changed {
+            self.image_toolbar = image_toolbar;
+            cx.notify();
+        }
+    }
+
+    /// Keeps the preview in Split view scrolled to the same proportional position
+    /// as the source editor (editor → preview).
+    ///
+    /// Proportional rather than line-locked because the two sides lay out at
+    /// different heights — the rendered preview has no line numbers and wraps
+    /// differently — so mapping by fraction keeps top aligned to top and bottom
+    /// to bottom.
+    pub fn sync_preview_scroll(&self, editor: &Entity<EditorState>, cx: &mut App) {
+        if self.mode != EditorMode::Split {
+            return;
+        }
+
+        let (editor_offset, editor_content, editor_viewport) = {
+            let state = editor.read(cx);
+            (
+                state.scroll_y_f64(),
+                state.content_height_f64(),
+                f64::from(f32::from(state.input_bounds().size.height)),
+            )
+        };
+
+        // A programmatic editor scroll is deferred, so its notify arrives first
+        // with the old offset and again after layout with the requested one.
+        // Neither is the user scrolling the editor, so do not drive the preview
+        // from them — that echo is what made the preview jitter.
+        if let Some((old, requested)) = self.pending_editor_sync.get() {
+            if (editor_offset - requested).abs() < 1.0 {
+                // Settled on the offset we asked for: the echo is fully drained.
+                self.pending_editor_sync.set(None);
+                return;
+            }
+            if (editor_offset - old).abs() < 1.0 {
+                // Still the pre-layout echo; keep waiting for it to settle.
+                return;
+            }
+            // A different offset: the user moved the editor. Sync from it.
+            self.pending_editor_sync.set(None);
+        }
+
+        let fraction =
+            note_core::markdown::scroll_fraction(editor_offset, editor_content, editor_viewport);
+
+        // The preview's scroll handle reports `max_offset` as its full scrollable
+        // range (content minus viewport), so the target offset is just the
+        // fraction of that range, negative like every GPUI scroll offset.
+        let max_scroll = f64::from(f32::from(self.preview_scroll.max_offset().y));
+        let target = note_core::markdown::offset_for_fraction(fraction, max_scroll, 0.0);
+        let current = f64::from(f32::from(self.preview_scroll.offset().y));
+        // Only move it when the rounded pixel actually changes, so a keystroke
+        // that does not scroll never causes a redraw of the preview.
+        if (target - current).abs() >= 1.0 {
+            let x = self.preview_scroll.offset().x;
+            self.preview_scroll
+                .set_offset(gpui_kit::point(x, gpui_kit::px(target as f32)));
+        }
+    }
+
+    /// Scrolls the source editor to match the preview's position (preview →
+    /// editor), so scrolling either pane moves the other in Split view.
+    ///
+    /// Driven by the preview's real scroll events, not by programmatic offset
+    /// changes, so it never reacts to the editor→preview push above.
+    pub fn sync_editor_scroll(&mut self, cx: &mut Context<Self>) {
+        if self.mode != EditorMode::Split {
+            return;
+        }
+        let Some(open) = self.open.clone() else {
+            return;
+        };
+        let editor = open.read(cx).editor.clone();
+
+        let max_scroll = f64::from(f32::from(self.preview_scroll.max_offset().y));
+        if max_scroll <= 0.0 {
+            return;
+        }
+        let preview_offset = f64::from(f32::from(self.preview_scroll.offset().y));
+        let fraction = note_core::markdown::scroll_fraction(preview_offset, max_scroll, 0.0);
+
+        // Map the fraction onto the editor's own scrollable range.
+        let (editor_content, editor_viewport) = {
+            let state = editor.read(cx);
+            (
+                state.content_height_f64(),
+                f64::from(f32::from(state.input_bounds().size.height)),
+            )
+        };
+        let target =
+            note_core::markdown::offset_for_fraction(fraction, editor_content, editor_viewport);
+        let current = editor.read(cx).scroll_y_f64();
+        if (target - current).abs() < 1.0 {
+            // Already in step; nothing to push and no echo to expect.
+            self.pending_editor_sync.set(None);
+            return;
+        }
+
+        // Record the move we are about to make so the editor's resulting
+        // notifies (stale offset, then settled offset) are swallowed instead of
+        // scrolling the preview back.
+        self.pending_editor_sync.set(Some((current, target)));
+        editor.update(cx, |state, cx| state.set_scroll_y_f64(target, cx));
+    }
+
+    /// Applies a size preset to the image the toolbar targets.
+    ///
+    /// Rewrites only the alt text, preserving any caption, and moves the caret to
+    /// stay inside the image so the toolbar remains visible for another choice.
+    pub fn apply_image_preset(
+        &mut self,
+        preset: note_core::markdown::ImagePreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(toolbar) = self.image_toolbar.clone() else {
+            return;
+        };
+        let Some(open) = self.open.clone() else {
+            return;
+        };
+        let editor = open.read(cx).editor.clone();
+
+        // Build the new alt: keep the caption, set (or clear) the width specifier.
+        let size = note_core::markdown::ImageSize {
+            width: preset.width_token().map(str::to_string),
+            height: None,
+            caption: toolbar.caption.clone(),
+        };
+        let new_alt = note_core::markdown::format_image_alt(&size.caption, &size);
+
+        editor.update(cx, |state, cx| {
+            let len = state.value().len();
+            let start = toolbar.alt_range.start.min(len);
+            let end = toolbar.alt_range.end.min(len);
+            state.set_selected_range(start..end, cx);
+            state.replace(new_alt.as_str(), window, cx);
+            // Land the caret back inside the image so the toolbar tracks it.
+            let caret = start + new_alt.len();
+            state.set_selected_range(caret..caret, cx);
+        });
+    }
+
+    /// Saves a pasted or dropped image under `assets/` and inserts an image
+    /// Markdown reference at the caret. Returns `false` when the bytes are not a
+    /// supported image, so the caller can fall back to other paste handling.
+    pub fn insert_image_bytes(
+        &mut self,
+        bytes: Vec<u8>,
+        ext_hint: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(open) = self.open.clone() else {
+            return false;
+        };
+        let stored = match note_core::assets::save_image(store(cx).paths(), &bytes, ext_hint) {
+            Ok(stored) => stored,
+            Err(_) => return false,
+        };
+        let editor = open.read(cx).editor.clone();
+        let markdown = format!("![]({})", stored.markdown_path);
+        editor.update(cx, |state, cx| state.replace(markdown.as_str(), window, cx));
+        cx.notify();
+        true
+    }
+
+    /// Copies a dropped image file into `assets/` and inserts it at the caret.
+    pub fn insert_image_file(
+        &mut self,
+        source: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(open) = self.open.clone() else {
+            return false;
+        };
+        let stored = match note_core::assets::save_image_file(store(cx).paths(), source) {
+            Ok(stored) => stored,
+            Err(_) => return false,
+        };
+        let editor = open.read(cx).editor.clone();
+        let markdown = format!("![]({})", stored.markdown_path);
+        editor.update(cx, |state, cx| state.replace(markdown.as_str(), window, cx));
+        cx.notify();
+        true
+    }
+
+    /// Handles a paste that may carry an image or a URL.
+    ///
+    /// An image on the clipboard is stored and inserted as image Markdown. A bare
+    /// http(s) URL opens the link-format menu (the URL is written into the buffer
+    /// immediately so the menu rewrites text already there, and the title is
+    /// fetched in the background). Anything else returns `false` so the editor
+    /// pastes normally.
+    pub fn paste_rich(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(clipboard) = cx.read_from_clipboard() else {
+            return false;
+        };
+
+        // An image entry wins over any text representation the clipboard also has.
+        for entry in clipboard.entries() {
+            if let gpui_kit::ClipboardEntry::Image(image) = entry {
+                let ext = match image.format {
+                    gpui_kit::ImageFormat::Png => "png",
+                    gpui_kit::ImageFormat::Jpeg => "jpg",
+                    gpui_kit::ImageFormat::Gif => "gif",
+                    gpui_kit::ImageFormat::Webp => "webp",
+                    gpui_kit::ImageFormat::Bmp => "bmp",
+                    gpui_kit::ImageFormat::Svg => "svg",
+                    _ => "png",
+                };
+                return self.insert_image_bytes(image.bytes.clone(), Some(ext), window, cx);
+            }
+        }
+
+        let Some(text) = clipboard.text() else {
+            return false;
+        };
+        let Some(url) = note_core::markdown::pasted_url(&text) else {
+            return false;
+        };
+        let Some(open) = self.open.clone() else {
+            return false;
+        };
+        let url = url.to_string();
+        let editor = open.read(cx).editor.clone();
+
+        // Insert the URL first, so the menu edits real text and an Escape still
+        // leaves the URL pasted (the plain-URL outcome).
+        let (paste_start, paste_end, row) = editor.update(cx, |state, cx| {
+            use gpui_kit::component::input::RopeExt as _;
+            let start = state.selected_range().start;
+            state.replace(url.as_str(), window, cx);
+            let end = start + url.len();
+            let row = state.text().offset_to_point(end).row;
+            (start, end, row)
+        });
+
+        // `refresh_suggestions` keeps a link menu while its URL is intact, so the
+        // Change this insert emitted will not clear the menu we open here.
+        self.active_menu = Some(ActiveMenu::Link(LinkMenu::new(
+            url.clone(),
+            row,
+            paste_start,
+            paste_end,
+        )));
+        self.suggestion_scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+
+        self.fetch_link_title(url, cx);
+        true
+    }
+
+    /// Fetches the page title off the UI thread and refreshes the menu when it
+    /// arrives. Never moves focus or blocks the editor.
+    fn fetch_link_title(&mut self, url: String, cx: &mut Context<Self>) {
+        let http = cx.http_client();
+        let fetch_url = url.clone();
+        let task = cx.spawn(async move |this, cx| {
+            use futures::AsyncReadExt as _;
+            let title = async move {
+                let mut response = http.get(&fetch_url, ().into(), true).await.ok()?;
+                if !response.status().is_success() {
+                    return None;
+                }
+                let mut body = Vec::new();
+                response.body_mut().read_to_end(&mut body).await.ok()?;
+                // Titles live in the head; cap the read to keep memory sane.
+                let html = String::from_utf8_lossy(&body[..body.len().min(64 * 1024)]);
+                note_core::markdown::extract_title(&html)
+            }
+            .await;
+
+            let Some(title) = title else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                // Only fold the title into the menu still showing this URL.
+                if let Some(ActiveMenu::Link(menu)) = &mut this.active_menu
+                    && menu.url == url
+                {
+                    menu.title = Some(title);
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+        // Detached: the menu does not need to own the fetch, and dropping it on
+        // dismiss would be fine too, but keeping it running lets a quick reopen
+        // already have the title.
+        task.detach();
     }
 
     /// Re-reads the caret and opens, updates, or closes the language menu.
@@ -962,6 +1636,18 @@ impl Workspace {
             let state = editor.read(cx);
             (state.value().to_string(), state.selected_range().end)
         };
+
+        // A link menu lives through buffer changes as long as its pasted URL is
+        // still intact at the recorded range — the paste insert itself, and a
+        // click into the URL, must not dismiss it. Any edit that displaces the
+        // URL falls through so the menu closes.
+        if let Some(ActiveMenu::Link(menu)) = &self.active_menu {
+            let intact = menu.paste_end <= text.len()
+                && text.get(menu.paste_start..menu.paste_end) == Some(menu.url.as_str());
+            if intact {
+                return;
+            }
+        }
 
         // Suppressed for one edit after a suggestion is applied, so the text it
         // inserted cannot re-arm the menu.
@@ -1040,6 +1726,7 @@ impl Workspace {
             ActiveMenu::Slash(menu) => self.apply_slash(menu, window, cx),
             ActiveMenu::Language(menu) => self.apply_language(menu, window, cx),
             ActiveMenu::Emoji(menu) => self.apply_emoji(menu, window, cx),
+            ActiveMenu::Link(menu) => self.apply_link(menu, window, cx),
         }
         cx.notify();
         true
@@ -1169,6 +1856,32 @@ impl Workspace {
         });
     }
 
+    /// Rewrites the just-pasted URL in the chosen link format.
+    fn apply_link(&mut self, menu: LinkMenu, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.open.clone() else {
+            return;
+        };
+        let editor = open.read(cx).editor.clone();
+        let rendered =
+            note_core::markdown::render_link(&menu.url, menu.title.as_deref(), menu.current());
+
+        editor.update(cx, |state, cx| {
+            // Replace exactly the pasted URL. Clamp to the live buffer so a
+            // concurrent edit cannot make the range panic.
+            let end = menu.paste_end.min(state.value().len());
+            let start = menu.paste_start.min(end);
+            state.set_selected_range(start..end, cx);
+            state.replace(rendered.as_str(), window, cx);
+            // Empty-title format lands the caret inside the `[]` to type the label.
+            if menu.current() == note_core::markdown::LinkFormat::EmptyTitle {
+                state.set_selected_range(start + 1..start + 1, cx);
+            } else {
+                let caret = start + rendered.len();
+                state.set_selected_range(caret..caret, cx);
+            }
+        });
+    }
+
     /// Loads a note into the editor, flushing any pending edits first.
     pub fn open_note(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.as_ref().is_some_and(|o| o.read(cx).note.id == id) {
@@ -1195,9 +1908,11 @@ impl Workspace {
 
         // Selecting text does not emit an `InputEvent`, but it does notify the
         // editor. Observing that is how the selection toolbar learns to appear
-        // and move.
+        // and move, and how the preview scroll follows the source in Split view
+        // (scrolling also notifies the editor).
         let selection_sub = cx.observe(&editor, |this, editor, cx| {
             this.refresh_selection_toolbar(&editor, cx);
+            this.sync_preview_scroll(&editor, cx);
         });
         self.selection_subscription = Some(selection_sub);
 
@@ -1280,10 +1995,102 @@ impl Workspace {
         }
     }
 
+    /// Starts inline rename of a notebook: seeds the input with the current
+    /// name, marks the row as editing, and focuses the field.
+    pub fn begin_notebook_rename(
+        &mut self,
+        id: note_core::NotebookId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = notebook_name(cx, &id);
+        self.renaming_notebook = Some(id);
+        self.notebook_input
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        let input = self.notebook_input.clone();
+        window.defer(cx, move |window, cx| {
+            input.update(cx, |input, cx| {
+                let len = input.value().len();
+                input.set_selected_range(0..len, cx);
+                input.focus(window, cx);
+            });
+        });
+        cx.notify();
+    }
+
+    /// Commits the inline rename to the store, unless it was cancelled.
+    fn commit_notebook_rename(
+        &mut self,
+        name: String,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.renaming_notebook.take() else {
+            return;
+        };
+        self.rename_notebook(id, name, cx);
+        cx.notify();
+    }
+
+    /// Abandons the inline rename without touching the store.
+    fn cancel_notebook_rename(&mut self, cx: &mut Context<Self>) {
+        if self.renaming_notebook.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Renames a notebook and refreshes the cached list used by every view.
+    pub fn rename_notebook(
+        &mut self,
+        id: note_core::NotebookId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if name.trim().is_empty() {
+            return;
+        }
+        if let Err(err) = store_mut(cx).rename_notebook(&id, &name) {
+            self.show_toast(format!("Could not rename notebook: {err}"), cx);
+            return;
+        }
+        self.refresh_notebooks(cx);
+        cx.notify();
+    }
+
+    /// Deletes a notebook, moving its notes into Inbox first. The selection
+    /// falls back to All Notes when the deleted notebook was selected.
+    pub fn delete_notebook(&mut self, id: note_core::NotebookId, cx: &mut Context<Self>) {
+        // Land any pending edits before the store retargets notes on disk, so an
+        // open note is not written back afterwards with the stale notebook.
+        self.flush_open(cx);
+
+        let inbox = note_core::NotebookId::new("inbox");
+        if let Err(err) = store_mut(cx).delete_notebook(&id, &inbox) {
+            self.show_toast(format!("Could not delete notebook: {err}"), cx);
+            return;
+        }
+        self.refresh_notebooks(cx);
+
+        // Keep the open note's in-memory copy in step with the disk move.
+        if let Some(open) = &self.open
+            && open.read(cx).note.notebook == id
+        {
+            open.update(cx, |note, cx| note.set_notebook(inbox.clone(), cx));
+        }
+
+        if matches!(&self.selection, SidebarSelection::Notebook(sel) if sel == &id) {
+            self.selection = SidebarSelection::AllNotes;
+        }
+        cx.notify();
+    }
+
+    /// Re-reads the notebooks into the global cache the views render from.
+    fn refresh_notebooks(&mut self, cx: &mut Context<Self>) {
+        let fresh = store(cx).notebooks().unwrap_or_default();
+        cx.global_mut::<NotesGlobal>().notebooks = fresh;
+    }
+
     /// Adds a notebook with a generated unique name and selects it.
-    ///
-    /// Renaming is a later milestone; the generated name keeps the id and the
-    /// display name in step so nothing in the sidebar can collide.
     pub fn create_notebook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let existing = notebooks(cx).len();
         let mut n = existing + 1;

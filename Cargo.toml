@@ -10,7 +10,15 @@ license = "MIT"
 [workspace.dependencies]
 shared = { path = "crates/shared" }
 note-core = { path = "crates/core" }
-gpui-kit = { version = "0.12", features = ["syntect"] }
+# Tree-sitter parses incrementally, so the editor no longer re-highlights the
+# whole document on every keystroke. Syntect had no incremental mode, and its
+# Markdown grammar under the fancy-regex backend cost ~150ms per keystroke on a
+# 30 KB note — the source of the typing lag. `tree-sitter-languages` brings the
+# full grammar set so preview code fences keep their highlighting just as they
+# did under syntect.
+gpui-kit = { version = "0.12", features = ["tree-sitter-languages", "tree-sitter-markdown-inline"] }
+futures = "0.3"
+reqwest_client = { version = "=0.3.15", package = "gpui-pre-reqwest-client" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
@@ -31,3 +39,14 @@ gpui-pre-platform = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 swash = { opt-level = 3 }
+# The editor highlights with tree-sitter, which parses incrementally, so a
+# keystroke only re-parses the changed region. Building the parser optimised
+# keeps that sub-millisecond even in dev; unoptimised it is the one remaining
+# cost on the typing path.
+tree-sitter = { opt-level = 3 }
+tree-sitter-md = { opt-level = 3 }
+# The Markdown helpers (marker spans, table/list detection, image lookup) run on
+# the keystroke path. Optimising this pure-logic crate keeps them cheap without
+# making the UI crate itself hard to debug.
+note-core = { opt-level = 3 }
+shared = { opt-level = 3 }

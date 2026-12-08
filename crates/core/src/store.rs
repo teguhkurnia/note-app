@@ -156,4 +156,44 @@ impl NoteStore {
     pub fn add_notebook(&mut self, notebook: &Notebook) -> Result<()> {
         self.index.add_notebook(notebook)
     }
+
+    /// Renames a notebook's display name, keeping its id (and so every note's
+    /// `notebook:` reference) unchanged.
+    pub fn rename_notebook(&mut self, id: &NotebookId, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(shared::Error::Storage(
+                "a notebook name cannot be empty".to_string(),
+            ));
+        }
+        self.index.rename_notebook(id, name)
+    }
+
+    /// Deletes a notebook, moving its notes (on disk and in the index) to
+    /// `move_to` first so no note is left pointing at a missing notebook. The
+    /// Inbox cannot be deleted: it is the target other deletions fall back to.
+    pub fn delete_notebook(&mut self, id: &NotebookId, move_to: &NotebookId) -> Result<()> {
+        if id.as_str() == "inbox" {
+            return Err(shared::Error::Storage(
+                "the Inbox notebook cannot be deleted".to_string(),
+            ));
+        }
+
+        // Reassign every live note in this notebook. Notes are file-first, so
+        // each is read, retargeted, and written back before the index reflects
+        // it. Trashed notes keep their old `notebook:` until restored; that is
+        // harmless because a deleted notebook simply no longer appears.
+        let filter = NoteFilter {
+            notebook: Some(id.clone()),
+            ..Default::default()
+        };
+        for summary in self.index.query(&filter)? {
+            if let Some(mut note) = self.load(summary.id)? {
+                note.notebook = move_to.clone();
+                self.save(&note)?;
+            }
+        }
+
+        self.index.remove_notebook(id)
+    }
 }

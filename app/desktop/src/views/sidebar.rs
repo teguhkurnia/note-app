@@ -1,7 +1,7 @@
 //! Left navigation column: All Notes, Templates, Notebooks, Status, Tags, Trash.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -168,6 +168,96 @@ impl NavRowSpec {
     }
 }
 
+/// One notebook nav row, with a right-click menu to rename or delete it.
+///
+/// The Inbox row has no delete item: it is the fallback every other deletion
+/// moves notes into, so it must always exist.
+fn notebook_row(
+    id: note_core::NotebookId,
+    name: String,
+    icon: IconName,
+    active: bool,
+    target: SidebarSelection,
+    view: Entity<Workspace>,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+
+    let row = NavRowSpec::new(format!("nav-nb-{}", id), name)
+        .icon(icon)
+        .active(active)
+        .render(target, view.clone(), cx)
+        .into_any_element();
+
+    let deletable = id.as_str() != "inbox";
+    let menu_view = view.clone();
+
+    div()
+        .child(row)
+        .context_menu(move |menu, _window, _cx| {
+            let rename_view = menu_view.clone();
+            let rename_id = id.clone();
+            let mut menu = menu.item(
+                PopupMenuItem::new("Rename")
+                    .icon(IconName::Pencil)
+                    .on_click(move |_, window, cx| {
+                        let view = rename_view.clone();
+                        let rename_id = rename_id.clone();
+                        window.defer(cx, move |window, cx| {
+                            view.update(cx, |this, cx| {
+                                this.begin_notebook_rename(rename_id.clone(), window, cx);
+                            });
+                        });
+                    }),
+            );
+            if deletable {
+                let delete_view = menu_view.clone();
+                let delete_id = id.clone();
+                menu = menu.item(PopupMenuItem::new("Delete").icon(IconName::Trash).on_click(
+                    move |_, window, cx| {
+                        let view = delete_view.clone();
+                        let delete_id = delete_id.clone();
+                        window.defer(cx, move |_window, cx| {
+                            view.update(cx, |this, cx| {
+                                this.delete_notebook(delete_id.clone(), cx);
+                            });
+                        });
+                    },
+                ));
+            }
+            menu
+        })
+        .into_any_element()
+}
+
+/// The inline rename field shown in place of a notebook label.
+fn notebook_rename_row(
+    icon: IconName,
+    input: &Entity<gpui_kit::component::input::InputState>,
+    cx: &App,
+) -> AnyElement {
+    h_flex()
+        .mx_2()
+        .px_2()
+        .py_1()
+        .gap_2()
+        .rounded(cx.theme().radius)
+        .items_center()
+        .child(
+            Icon::new(icon)
+                .size_3p5()
+                .text_color(cx.theme().sidebar_foreground),
+        )
+        .child(
+            div().flex_1().min_w_0().child(
+                gpui_kit::component::input::Input::new(input)
+                    .small()
+                    .appearance(false),
+            ),
+        )
+        .into_any_element()
+}
+
 /// Renders the sidebar from the current store state.
 pub fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> AnyElement {
     // Copy the theme values the tree needs; the builders below take
@@ -214,15 +304,27 @@ pub fn render(workspace: &Workspace, cx: &mut Context<Workspace>) -> AnyElement 
                         &selection,
                         SidebarSelection::Notebook(id) if id == &notebook.id
                     );
+                    let renaming = workspace
+                        .renaming_notebook
+                        .as_ref()
+                        .is_some_and(|id| id == &notebook.id);
                     let icon = match notebook.id.as_str() {
                         "inbox" => IconName::Inbox,
                         _ => IconName::Folder,
                     };
+                    if renaming {
+                        return notebook_rename_row(icon, &workspace.notebook_input, cx);
+                    }
                     let target = SidebarSelection::Notebook(notebook.id.clone());
-                    NavRowSpec::new(format!("nav-nb-{}", notebook.id), notebook.name.clone())
-                        .icon(icon)
-                        .active(is_active)
-                        .render(target, view.clone(), cx)
+                    notebook_row(
+                        notebook.id.clone(),
+                        notebook.name.clone(),
+                        icon,
+                        is_active,
+                        target,
+                        view.clone(),
+                        cx,
+                    )
                 }),
             ))
             .child(div().mx_3().my_1().h_px().bg(line))

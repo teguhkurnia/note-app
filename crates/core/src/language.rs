@@ -2,9 +2,11 @@
 //!
 //! When the caret sits on the opening fence line — ` ```ru ` — the editor asks
 //! this module for the languages that match, and inserting one only has to
-//! rewrite the info string. The list comes from the same syntax set the
-//! highlighter uses, so a suggestion is always a language that can actually be
-//! highlighted.
+//! rewrite the info string. The list is the broad syntect grammar set, which
+//! covers far more languages than the editor's incremental tree-sitter
+//! highlighter ships grammars for. That is deliberate: any of these names is a
+//! valid fence token, so the suggestion stays useful even where the block is
+//! not colourised.
 
 use std::sync::OnceLock;
 
@@ -44,6 +46,15 @@ fn all() -> &'static [Language] {
         list.dedup_by(|a, b| a.name == b.name);
         list
     })
+}
+
+/// Loads the language table ahead of the first keystroke.
+///
+/// Loading the syntax set costs tens of milliseconds, which shows up as lag the
+/// first time a fence suggestion opens. Calling this during startup moves that
+/// cost off the typing path.
+pub fn warm_up() {
+    let _ = all();
 }
 
 /// Turns a syntax title into the token people type in a fence.

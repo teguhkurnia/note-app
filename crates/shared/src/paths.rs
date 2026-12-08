@@ -12,6 +12,7 @@ pub const DATA_DIR_ENV: &str = "NOTE_APP_DATA_DIR";
 /// ```text
 /// notes/        one markdown file per note
 /// trash/        deleted notes, kept until purged
+/// assets/       pasted and dropped images, content-hashed
 /// index.sqlite  derived search/metadata index (safe to delete)
 /// config.json   window size, panel widths, theme
 /// ```
@@ -50,6 +51,13 @@ impl AppPaths {
         self.root.join("trash")
     }
 
+    /// Where pasted and dropped images live. Notes reference them with a path
+    /// relative to the data root (`assets/<name>`), so the reference is stable
+    /// regardless of where the notes folder is.
+    pub fn assets_dir(&self) -> PathBuf {
+        self.root.join("assets")
+    }
+
     pub fn index_db(&self) -> PathBuf {
         self.root.join("index.sqlite")
     }
@@ -61,7 +69,12 @@ impl AppPaths {
     /// Creates the directories the app writes to. Idempotent.
     pub fn ensure(&self) -> Result<()> {
         use crate::error::IoContext as _;
-        for dir in [self.root.clone(), self.notes_dir(), self.trash_dir()] {
+        for dir in [
+            self.root.clone(),
+            self.notes_dir(),
+            self.trash_dir(),
+            self.assets_dir(),
+        ] {
             std::fs::create_dir_all(&dir).at(dir)?;
         }
         Ok(())

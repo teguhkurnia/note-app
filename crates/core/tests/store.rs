@@ -283,6 +283,85 @@ fn notebooks_are_seeded_and_extensible() {
 }
 
 #[test]
+fn rename_notebook_keeps_its_notes() {
+    let (_dir, mut store) = store();
+    note_in(&mut store, "work", "Hidden task", "x");
+
+    store
+        .rename_notebook(&NotebookId::new("work"), "Job")
+        .unwrap();
+
+    // The display name changed, but the id (and the note's reference) did not.
+    let notebooks = store.notebooks().unwrap();
+    let work = notebooks.iter().find(|n| n.id.as_str() == "work").unwrap();
+    assert_eq!(work.name, "Job");
+
+    let notes = store
+        .summaries(&NoteFilter {
+            notebook: Some(NotebookId::new("work")),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(notes.len(), 1);
+}
+
+#[test]
+fn rename_notebook_rejects_an_empty_name() {
+    let (_dir, mut store) = store();
+    assert!(
+        store
+            .rename_notebook(&NotebookId::new("work"), "   ")
+            .is_err()
+    );
+}
+
+#[test]
+fn delete_notebook_moves_notes_to_another() {
+    let (_dir, mut store) = store();
+    note_in(&mut store, "projects", "Plan", "body");
+
+    store
+        .delete_notebook(&NotebookId::new("projects"), &NotebookId::new("inbox"))
+        .unwrap();
+
+    // The notebook is gone and its note now lives in Inbox, on disk too.
+    assert!(
+        !store
+            .notebooks()
+            .unwrap()
+            .iter()
+            .any(|n| n.id.as_str() == "projects")
+    );
+    let inbox_notes = store
+        .summaries(&NoteFilter {
+            notebook: Some(NotebookId::new("inbox")),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(inbox_notes.iter().any(|n| n.title == "Plan"));
+
+    // A fresh open (which rebuilds the index from files) still sees the move.
+    let reopened = NoteStore::open_at(store.paths().root.clone()).unwrap();
+    let inbox_notes = reopened
+        .summaries(&NoteFilter {
+            notebook: Some(NotebookId::new("inbox")),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(inbox_notes.iter().any(|n| n.title == "Plan"));
+}
+
+#[test]
+fn delete_notebook_refuses_the_inbox() {
+    let (_dir, mut store) = store();
+    assert!(
+        store
+            .delete_notebook(&NotebookId::new("inbox"), &NotebookId::new("work"))
+            .is_err()
+    );
+}
+
+#[test]
 fn status_counts_sum_to_total() {
     let (_dir, mut store) = store();
     let specs = [

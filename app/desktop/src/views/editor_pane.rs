@@ -10,7 +10,6 @@ use gpui_kit::component::{
     input::{Input, InputHitArea, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     resizable::{h_resizable, resizable_panel},
-    scroll::ScrollableElement as _,
     text::markdown,
     v_flex,
 };
@@ -39,6 +38,9 @@ pub fn render(
     let mode = workspace.mode;
     let tag_open = workspace.tag_editor_visible;
     let trashed = workspace.open_is_trashed(cx);
+    // Cloned here, before `cx` is borrowed for the tree: reading the workspace
+    // entity during its own render would panic.
+    let preview_scroll = workspace.preview_scroll.clone();
 
     v_flex()
         .size_full()
@@ -60,7 +62,11 @@ pub fn render(
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(div().size_full().child(render_body(&open, mode, cx))),
+                .child(
+                    div()
+                        .size_full()
+                        .child(render_body(&open, mode, &preview_scroll, cx)),
+                ),
         )
         .into_any_element()
 }
@@ -444,6 +450,13 @@ pub fn suggestion_menu(
                     item.glyph
                         .map(|glyph| div().w(px(20.)).flex_none().text_base().child(glyph)),
                 )
+                // Link-paste rows carry a small icon before the label.
+                .children(item.icon.map(|icon| {
+                    Icon::new(icon)
+                        .size_4()
+                        .flex_none()
+                        .text_color(if is_selected { accent } else { muted_fg })
+                }))
                 .child(
                     div()
                         .w(px(spec.lead_w))
@@ -452,14 +465,27 @@ pub fn suggestion_menu(
                         .text_color(if is_selected { accent } else { fg })
                         .child(item.lead.clone()),
                 )
-                .child(
+                // The preview column: right-aligned monospace Markdown shape for
+                // link formats, plain muted text for everything else.
+                .child(if item.preview {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_right()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_color(muted_fg)
+                        .child(item.detail.clone())
+                        .into_any_element()
+                } else {
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_color(muted_fg)
-                        .child(item.detail.clone()),
-                )
+                        .child(item.detail.clone())
+                        .into_any_element()
+                })
                 .on_mouse_move({
                     let row_view = view.clone();
                     move |_, _, cx| {
@@ -496,7 +522,7 @@ pub fn suggestion_menu(
     );
 
     let panel = v_flex()
-        .w(px(340.))
+        .w(px(spec.width))
         .rounded(radius)
         .bg(popover)
         .border_1()
@@ -630,6 +656,63 @@ pub fn floating_toolbar(
         .into_any_element()
 }
 
+/// The image size toolbar, floating above the image the caret is inside.
+///
+/// Mirrors the Inkdrop reference: Auto / Small / Half / Full presets, with the
+/// current one highlighted. Clicking a preset rewrites the image's alt text.
+pub fn image_size_toolbar(
+    toolbar: crate::state::ImageToolbar,
+    window_height: gpui_kit::Pixels,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    use note_core::markdown::ImagePreset;
+
+    let theme = cx.theme();
+    let line = theme.line();
+    let popover = theme.popover;
+    let radius = theme.radius_lg;
+    let muted = theme.muted;
+    let gap = px(8.);
+
+    let mut bar = h_flex()
+        .absolute()
+        .left(toolbar.anchor.x)
+        .bottom(window_height - toolbar.anchor.y + gap)
+        .gap_0p5()
+        .items_center()
+        .p_0p5()
+        .rounded(radius)
+        .bg(popover)
+        .border_1()
+        .border_color(line)
+        .shadow_lg()
+        // Keep the caret where it is: clicking the bar must not move it into the
+        // toolbar or blur the editor.
+        .child(
+            div()
+                .px_2()
+                .text_xs()
+                .text_color(theme.text_muted())
+                .child("Size"),
+        );
+
+    for preset in ImagePreset::ALL {
+        let active = preset == toolbar.current;
+        bar = bar.child(
+            Button::new(SharedString::from(format!("img-size-{:?}", preset)))
+                .ghost()
+                .xsmall()
+                .label(preset.label())
+                .when(active, |this| this.bg(muted))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.apply_image_preset(preset, window, cx);
+                })),
+        );
+    }
+
+    bar.into_any_element()
+}
+
 /// The Edit / Split / Preview switch, shown in the header.
 fn mode_switch(mode: EditorMode, cx: &mut Context<Workspace>) -> AnyElement {
     let theme = cx.theme();
@@ -741,6 +824,20 @@ fn format_button(
         }))
 }
 
+/// Whether a dropped path looks like an image the app can store.
+///
+/// Checked by extension only: it gates which dropped files we read, and the
+/// actual format check happens when the bytes are saved.
+fn is_image_path(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg")
+    )
+}
+
 /// The Markdown source editor, with task checkboxes toggled by clicking a line.
 ///
 /// The click is handled in the capture phase so it runs before the editor
@@ -766,6 +863,10 @@ fn source_editor(
     let up_view = view.clone();
     let down_view = view.clone();
     let dismiss_view = view.clone();
+    let indent_open = open.clone();
+    let outdent_open = open.clone();
+    let paste_view = view.clone();
+    let drop_view = view.clone();
 
     div()
         .size_full()
@@ -792,19 +893,84 @@ fn source_editor(
                 });
             });
         })
+        // Intercept paste to store images and offer link formats for a bare URL.
+        // Anything else propagates, so ordinary text pastes unchanged.
+        .capture_action({
+            let view = paste_view.clone();
+            move |_: &gpui_kit::component::input::Paste, window, cx| {
+                let handled = view.update(cx, |this, cx| this.paste_rich(window, cx));
+                if handled {
+                    cx.stop_propagation();
+                }
+            }
+        })
+        // Dropping image files onto the editor stores and inserts them. A drop
+        // with no insertable images falls through to the default behavior.
+        .on_drop({
+            let view = drop_view.clone();
+            move |paths: &gpui_kit::ExternalPaths, window, cx| {
+                let paths = paths.paths().to_vec();
+                view.update(cx, |this, cx| {
+                    for path in &paths {
+                        if is_image_path(path) {
+                            this.insert_image_file(path, window, cx);
+                        }
+                    }
+                });
+            }
+        })
         // The editor handles Enter and the arrows as *actions*, dispatched from
         // the root down to the focused node. A capture listener on an ancestor
         // therefore runs first, which is the one place from which the menu can
         // take those keys away from the editor while it is open.
         .capture_action({
             let view = confirm_view.clone();
-            move |_: &gpui_kit::component::input::Enter, window, cx| {
+            let enter_open = open.clone();
+            move |action: &gpui_kit::component::input::Enter, window, cx| {
                 // The language menu takes priority: a fence line cannot also be
                 // a `/` trigger, so at most one of them is open.
                 let handled = view.update(cx, |this, cx| this.confirm_suggestion(window, cx));
                 if handled {
                     // Capture dispatch propagates unless told otherwise, so a
                     // consumed action has to stop explicitly.
+                    cx.stop_propagation();
+                    return;
+                }
+                // Shift+Enter keeps the editor's plain newline, and Cmd/Ctrl+Enter
+                // is a submit gesture. Otherwise a list/quote item continues
+                // itself before the editor sees Enter.
+                if action.shift || action.secondary {
+                    return;
+                }
+                let handled = enter_open.update(cx, |note, cx| note.continue_list(window, cx));
+                if handled {
+                    cx.stop_propagation();
+                }
+            }
+        })
+        // Tab / Shift+Tab move a list item one level of nesting. When the caret
+        // is not on a list item the action propagates to the editor unchanged, so
+        // Tab still inserts an indent in ordinary text.
+        .capture_action({
+            let open = indent_open.clone();
+            move |_: &gpui_kit::component::input::IndentInline, window, cx| {
+                // Inside a table, Tab walks to the next cell (growing the table
+                // past the last one) before it means "indent a list item".
+                let handled = open.update(cx, |note, cx| {
+                    note.table_tab(1, window, cx) || note.indent_list_item(1, window, cx)
+                });
+                if handled {
+                    cx.stop_propagation();
+                }
+            }
+        })
+        .capture_action({
+            let open = outdent_open.clone();
+            move |_: &gpui_kit::component::input::OutdentInline, window, cx| {
+                let handled = open.update(cx, |note, cx| {
+                    note.table_tab(-1, window, cx) || note.indent_list_item(-1, window, cx)
+                });
+                if handled {
                     cx.stop_propagation();
                 }
             }
@@ -850,29 +1016,94 @@ fn source_editor(
 /// not a click target. `TextSelectionLayer` must be a sibling of the text view:
 /// the view registers its hitbox with the window selection engine, and without
 /// the layer the checkbox click never wins over text selection.
-fn preview(open: &Entity<OpenNote>, cx: &mut Context<Workspace>) -> AnyElement {
+fn preview(
+    open: &Entity<OpenNote>,
+    scroll: &gpui_kit::ScrollHandle,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
     let view = cx.entity();
     let open = open.clone();
     let source = open.read(cx).note.body.clone();
+    let root = crate::state::store(cx).paths().root.clone();
+    // Split view syncs to this handle; in Preview-only mode nothing drives it.
+    let scroll = scroll.clone();
 
-    div()
+    // A hand-built scroll area (rather than `overflow_y_scrollbar`) so the
+    // scroll position lives on a handle the workspace can drive from the
+    // editor's scroll, keeping the two Split panes in step.
+    let sync_view = view.clone();
+    let area = div()
+        .id("preview-scroll")
         .size_full()
-        .overflow_y_scrollbar()
+        .flex()
+        .flex_col()
+        .overflow_y_scroll()
+        .track_scroll(&scroll)
+        // Scrolling the preview pushes the same position onto the editor. The
+        // listener runs before gpui applies this event's delta to the handle, so
+        // defer to read the settled offset.
+        .on_scroll(move |_event, window, cx| {
+            let sync_view = sync_view.clone();
+            window.defer(cx, move |_window, cx| {
+                sync_view.update(cx, |this, cx| this.sync_editor_scroll(cx));
+            });
+        })
         .child(
             div()
                 .id("preview-surface")
+                // A flex child defaults to `flex_shrink: 1`, which would squeeze
+                // the surface to the viewport height and clip the overflow
+                // instead of scrolling it. `flex_none` lets it keep its natural
+                // height so the scroll area actually scrolls.
+                .flex_none()
                 .p_6()
+                // Extra bottom breathing room so the last line is not flush
+                // against the edge when scrolled to the end.
+                .pb_24()
                 .child(gpui_kit::base::TextSelectionLayer)
-                .child(markdown(source).on_task_toggle(move |event, window, cx| {
-                    let marker_range = event.marker_range();
-                    let checked = event.checked();
-                    let open = open.clone();
-                    view.update(cx, |_this, cx| {
-                        open.update(cx, |note, cx| {
-                            note.toggle_task_at(marker_range, checked, window, cx);
-                        });
-                    });
-                })),
+                .child(
+                    markdown(source)
+                        // Sizes `w:`/`h:` images and resolves `assets/…` refs.
+                        .plugin(crate::views::image_plugin::ImageSizePlugin::new(
+                            root.clone(),
+                        ))
+                        // Everything else (plain images) resolves through this:
+                        // map `assets/…` to the data dir, leave URLs alone.
+                        .image_source(move |uri| {
+                            let url = uri.to_string();
+                            match note_core::assets::resolve_asset_at(&root, &url) {
+                                Some(path) => path.into(),
+                                None => gpui_kit::ImageSource::from(url),
+                            }
+                        })
+                        .on_task_toggle(move |event, window, cx| {
+                            let marker_range = event.marker_range();
+                            let checked = event.checked();
+                            let open = open.clone();
+                            view.update(cx, |_this, cx| {
+                                open.update(cx, |note, cx| {
+                                    note.toggle_task_at(marker_range, checked, window, cx);
+                                });
+                            });
+                        }),
+                ),
+        );
+
+    div()
+        .size_full()
+        .relative()
+        .child(area)
+        // A right-edge overlay, matching the scrollbars elsewhere. Its own
+        // layout bounds are the viewport, so the thumb sizes correctly without
+        // reading the handle's (possibly stale) bounds.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .w(px(10.))
+                .child(Scrollbar::vertical(&scroll).viewport_from_layout()),
         )
         .into_any_element()
 }
@@ -881,6 +1112,7 @@ fn preview(open: &Entity<OpenNote>, cx: &mut Context<Workspace>) -> AnyElement {
 fn render_body(
     open: &Entity<OpenNote>,
     mode: EditorMode,
+    preview_scroll: &gpui_kit::ScrollHandle,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     match mode {
@@ -891,7 +1123,7 @@ fn render_body(
                 .child(source_editor(&editor, open, cx))
                 .into_any_element()
         }
-        EditorMode::Preview => preview(open, cx),
+        EditorMode::Preview => preview(open, preview_scroll, cx),
         EditorMode::Split => {
             let editor = open.read(cx).editor.clone();
             h_resizable("editor-split")
@@ -899,7 +1131,7 @@ fn render_body(
                     resizable_panel()
                         .child(div().size_full().child(source_editor(&editor, open, cx))),
                 )
-                .child(resizable_panel().child(preview(open, cx)))
+                .child(resizable_panel().child(preview(open, preview_scroll, cx)))
                 .into_any_element()
         }
     }

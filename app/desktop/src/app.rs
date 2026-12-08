@@ -27,7 +27,11 @@ impl Render for Workspace {
         self.window_height = window.viewport_size().height;
         let sidebar_width = px(self.sidebar_width);
         let list_width = px(self.list_width);
-        let sidebar_visible = !self.sidebar_collapsed;
+        // Focus mode hides both side columns; the per-column toggles still apply
+        // otherwise. A hidden panel keeps its width, so leaving focus mode (or
+        // re-showing the sidebar) restores the previous layout.
+        let sidebar_visible = self.sidebar_visible();
+        let list_visible = self.note_list_visible();
         let view = cx.entity();
         let view_for_resize = view.clone();
 
@@ -54,6 +58,7 @@ impl Render for Workspace {
             )
             .child(
                 resizable_panel()
+                    .visible(list_visible)
                     .size(list_width)
                     .size_range(
                         px(shared::constants::NOTE_LIST_MIN_WIDTH)
@@ -84,6 +89,13 @@ impl Render for Workspace {
                 }),
             )
             .on_action(
+                window.listener_for(&view, |_this, _: &actions::Quit, _window, cx| {
+                    // Saving happens in the app-quit observer, which every quit
+                    // path runs through.
+                    cx.quit();
+                }),
+            )
+            .on_action(
                 window.listener_for(&view, |this, _: &actions::FocusFilter, window, cx| {
                     this.focus_filter(window, cx);
                 }),
@@ -96,29 +108,47 @@ impl Render for Workspace {
             ))
             .on_action(window.listener_for(
                 &view,
+                |this, _: &actions::ToggleFocusMode, _window, cx| {
+                    this.toggle_focus_mode(cx);
+                },
+            ))
+            .on_action(window.listener_for(
+                &view,
                 |this, _: &actions::ToggleEditorMode, _window, cx| {
                     let next = this.mode.next();
                     this.set_mode(next, cx);
                 },
             ))
             .child(views::titlebar::render(self, window, cx))
-            .child(columns)
+            .child(columns);
+
+        // Everything editor-anchored is hidden in Preview, which has no source
+        // editor for the popups and toolbars to sit on.
+        if self.editor_visible() {
             // One suggestion popup for both menus. It is placed from window
             // coordinates, so it lives at the root: any deeper, `left`/`top`
             // would be relative to an ancestor and it would drift from the
             // caret.
-            .child(match &self.active_menu {
+            root = root.child(match &self.active_menu {
                 Some(menu) => views::editor_pane::suggestion_menu(self, menu.spec(), cx),
                 None => div().into_any_element(),
-            })
+            });
             // Placed from window coordinates, like the slash menu, so it lands
             // above the selection rather than an arbitrary ancestor's origin.
-            .child(match self.selection_anchor {
+            root = root.child(match self.selection_anchor {
                 Some(anchor) => {
                     views::editor_pane::floating_toolbar(anchor, self.window_height, cx)
                 }
                 None => div().into_any_element(),
             });
+            // The image size toolbar floats above the image the caret is inside.
+            root = root.child(match &self.image_toolbar {
+                Some(toolbar) => {
+                    views::editor_pane::image_size_toolbar(toolbar.clone(), self.window_height, cx)
+                }
+                None => div().into_any_element(),
+            });
+        }
 
         if let Some(message) = toast {
             root = root.child(

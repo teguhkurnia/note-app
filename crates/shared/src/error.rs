@@ -24,6 +24,9 @@ pub enum Error {
 
     #[error("no data directory available; set NOTE_APP_DATA_DIR to override")]
     NoDataDir,
+
+    #[error("unsupported or unrecognized image format")]
+    UnsupportedImage,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
