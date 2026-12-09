@@ -17,3 +17,16 @@
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# Android host: Gradle state, build output, and the cross-compiled library.
+# `jniLibs` is written by `cargo ndk` on every build, so it is never checked in.
+.gradle/
+app/mobile/android/gradle/build/
+app/mobile/android/gradle/app/build/
+app/mobile/android/gradle/app/src/main/jniLibs/
+app/mobile/android/gradle/local.properties
+
+# iOS host: XcodeGen output and Xcode's derived data.
+app/mobile/ios/*.xcodeproj
+app/mobile/ios/build/
+xcuserdata/

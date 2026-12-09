@@ -162,6 +162,7 @@ and grouped, needing a fast filter more than a full-text search.
 | --- | --- |
 | GPUI Kit 0.12 for the UI | GPU-accelerated Rust UI with a component set; keeps the whole app in one language |
 | `syntect` over `tree-sitter` | 155 languages for a few MB, versus tens of MB per grammar set. Highlighting, not structural editing |
+| `tree-sitter` over `syntect` for source highlighting | Incremental re-parse keeps a keystroke cheap; syntect re-highlighted the whole document (~150ms on 30 KB). The broad `two_face` grammar list is kept only for the fence-language *picker*, which needs names, not parsers |
 | SQLite FTS5 as a derived index | Full-text search and counts need a query engine; keeping it derived means it can always be thrown away |
 | Rust pinned to 1.100.1 | `gpui-pre-macros` uses `str::trim_prefix`, unstable earlier |
 | Second-precision timestamps | Readable frontmatter, stable file diffs |
@@ -171,7 +172,8 @@ and grouped, needing a fast filter more than a full-text search.
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| GPUI is pre-1.0; APIs break between releases | Rework on upgrade | Pin the version; keep GPUI confined to `app/desktop` |
+| GPUI is pre-1.0; APIs break between releases | Rework on upgrade | Pin the version; keep GPUI confined to the shells (`app/desktop`, `app/mobile`), never the libraries |
+| Mobile platform layer lags the GPUI version Kit pins | Mobile build breaks on a Kit upgrade | The layer is vendored in `app/mobile/vendor`, so the fix is a local patch rather than waiting on upstream |
 | Editor internals are private, limiting what can be customised | Some interactions need workarounds | Document each workaround where it lives (see README design notes) |
 | Index reconciliation is O(notes) at launch | Slow cold start at large libraries | Measured acceptable at current scale; move to mtime-diffing if it regresses |
 | No sync | Users with several machines must manage files themselves | Out of scope; the folder is portable, so an external tool can sync it |

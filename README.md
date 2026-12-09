@@ -74,23 +74,45 @@ cargo run -p desktop
 First build compiles the GPUI stack and takes a while. Later builds are fast.
 
 ```bash
-cargo test --workspace     # 66 tests
+cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
+
+### Mobile
+
+Android and iOS each need their platform toolchain; neither builds from the
+plain desktop prerequisites.
+
+```bash
+# Android — needs the NDK and cargo-ndk
+rustup target add aarch64-linux-android
+cargo install cargo-ndk
+./app/mobile/build-android.sh --release        # add --emulator to launch one
+
+# iOS — needs macOS, Xcode 15+, and XcodeGen
+brew install xcodegen
+./app/mobile/build-ios.sh --simulator
+```
+
+`ANDROID_NDK_HOME` (or a standard SDK install under `~/Android/Sdk`,
+`/opt/android-sdk`) must point at an NDK. The APK lands in
+`app/mobile/android/gradle/app/build/outputs/apk/`.
 
 ## Project layout
 
 ```
-Cargo.toml              workspace: shared → note-core → desktop
+Cargo.toml              workspace: shared → note-core → {desktop, mobile}
 rust-toolchain.toml     pins Rust 1.100.1
 crates/shared           paths, errors, timestamps, colour tokens (no UI)
 crates/core             domain model, markdown format, storage, search (no UI)
-app/desktop             GPUI Kit views and state
+app/desktop             GPUI Kit desktop shell
+app/mobile              GPUI Kit iOS/Android shell
 ```
 
 The dependency direction is one-way: `shared` depends on nothing local,
-`note-core` depends on `shared`, and `desktop` depends on both. Nothing in the two
-libraries imports GPUI, which keeps them reusable by a future shell.
+`note-core` depends on `shared`, and the two shells depend on both. Nothing in
+the libraries imports GPUI, which is what lets the desktop and mobile shells
+share the whole data layer.
 
 ### `crates/shared`
 
@@ -127,7 +149,41 @@ libraries imports GPUI, which keeps them reusable by a future shell.
 | `suggestion` | `SuggestionSpec` — the one display model all three popups render. |
 | `prefs` | Key bindings and persisted UI preferences. |
 | `theme` | Applies the light theme, maps RGB tokens to GPUI colours. |
-| `seed` | Sample notes on first run only. |
+
+`seed` moved to `note_core::sample` once the mobile shell needed the same
+first-run samples.
+
+### `app/mobile`
+
+| Module | Contents |
+| --- | --- |
+| `lib` | Platform entry points: `android_main` (Android) and `gpui_ios_register_app` (iOS). |
+| `workspace` | The mobile shell, split by job: `mod` (state, root render), `data` (list queries, counts), `note` (open/save/create/trash/back), `selection`, `gestures`, `list`, `note_view`, `drawer`. All are `impl Workspace` blocks over one entity. |
+| `theme` | Applies the light theme, maps RGB tokens to GPUI colours. |
+| `vendor/gpui-mobile` | Pinned mobile platform layer (see below). |
+
+A phone has room for one column, not three, so the shell swaps between a list
+and an open note instead of laying them side by side. The note screen keeps the
+desktop header's vocabulary — notebook picker, wrapping title, status menu, tag
+chips (added from the `+` chip, removed with the `×` inside each chip), an
+Edit/Preview switch — and drops split view, which needs the second column a
+phone does not have. Storage, filters and markdown rendering are `note_core`, unchanged.
+
+**Why the platform layer is vendored.** `gpui-pre-mobile` pins `gpui-pre
+=0.3.10`, while GPUI Kit 0.12 pins `=0.3.15`; Cargo refuses to resolve two
+versions of `gpui-pre-macros`, so the published crate cannot be combined with
+our Kit. The vendored copy is the upstream `main` branch with two adaptations
+to 0.3.15: `accesskit_android` bumped to 0.9.1 (accesskit 0.25 returns
+`TreeUpdate` by value), and `WgpuContext::new` teaches the Android and iOS call
+sites the extra `&WgpuSurfaceConfig` argument. The unused `offscreen`
+(render-to-image) feature is removed.
+
+**What is verified.** Android is proven end to end on Linux: `cargo check
+--target aarch64-linux-android` clean, and `build-android.sh --release`
+produces a 21 MB APK containing the stripped `libnote_mobile.so`. iOS has not
+been compiled here — `libsqlite3-sys` (bundled SQLite) needs `xcrun`, so the
+iOS build requires macOS with Xcode. The vendored layer itself does type-check
+for `aarch64-apple-ios`; only the SQLite dependency blocks the full crate.
 
 ## Data on disk
 

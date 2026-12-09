@@ -289,6 +289,7 @@ impl Index {
             args.push(Box::new(tokens));
         }
         sql.push_str(" ORDER BY updated DESC");
+        push_page(&mut sql, filter);
 
         let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
         let params: Vec<&dyn rusqlite::ToSql> = args.iter().map(|b| b.as_ref()).collect();
@@ -310,7 +311,6 @@ impl Index {
     }
 
     /// Case-insensitive LIKE fallback used when FTS finds nothing.
-    ///
     /// It scans the whole stored body, not just the short excerpt, so a word in
     /// the middle of a long note is still found (e.g. when the FTS prefix match
     /// misses a substring).
@@ -345,6 +345,7 @@ impl Index {
             args.push(Box::new(crate::model::TEMPLATE_TAG.to_string()));
         }
         sql.push_str(" ORDER BY updated DESC");
+        push_page(&mut sql, filter);
 
         let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
         let params: Vec<&dyn rusqlite::ToSql> = args.iter().map(|b| b.as_ref()).collect();
@@ -410,6 +411,35 @@ impl Index {
         let rows = stmt
             .query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as usize))
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
+    }
+
+    /// How many live notes each notebook holds, for the sidebar counts.
+    ///
+    /// Counted in the index rather than by listing notes per notebook: the
+    /// sidebar needs a number beside every notebook, and asking for each
+    /// notebook's list just to call `.len()` would read every row.
+    pub fn notebook_counts(&self) -> Result<Vec<(NotebookId, usize)>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT notebook, COUNT(*) FROM notes
+                 WHERE trashed = 0
+                 GROUP BY notebook",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    NotebookId(row.get::<_, String>(0)?),
+                    row.get::<_, i64>(1)? as usize,
+                ))
             })
             .map_err(db_err)?;
         let mut out = Vec::new();
@@ -514,6 +544,22 @@ impl Index {
 
 fn db_err(err: rusqlite::Error) -> Error {
     Error::Storage(err.to_string())
+}
+
+/// Appends `LIMIT`/`OFFSET` for a filter that asks for a page.
+///
+/// The values are literals rather than bound parameters: both are plain
+/// `usize`s built by the caller, never user text, so there is nothing to
+/// escape and the statement needs no extra argument plumbing.
+fn push_page(sql: &mut String, filter: &NoteFilter) {
+    // An offset without a limit is not a page; it is ignored rather than
+    // emitting a bare `OFFSET`, which SQLite rejects without `LIMIT`.
+    if let Some(limit) = filter.limit {
+        sql.push_str(&format!(" LIMIT {limit}"));
+        if filter.offset > 0 {
+            sql.push_str(&format!(" OFFSET {}", filter.offset));
+        }
+    }
 }
 
 /// Turns free text into an FTS5 query: each word becomes a quoted prefix term.

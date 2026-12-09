@@ -10,6 +10,7 @@ pub mod language;
 pub mod markdown;
 pub mod model;
 pub mod repo;
+pub mod sample;
 pub mod slash;
 pub mod store;
 

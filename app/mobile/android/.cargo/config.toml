@@ -1,0 +1,5 @@
+# `yeslogic-fontconfig-sys` links fontconfig at build time unless it is told to
+# dlopen it, and fontconfig does not exist on Android. Without this, the Android
+# build fails in the font stack before any of our code compiles.
+[env]
+RUST_FONTCONFIG_DLOPEN = "on"

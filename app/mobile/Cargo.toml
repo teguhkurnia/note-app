@@ -1,0 +1,26 @@
+[package]
+name = "mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "note-app for iOS and Android"
+
+[lib]
+name = "note_mobile"
+crate-type = ["cdylib", "staticlib", "lib"]
+path = "src/lib.rs"
+
+# Declared here rather than inherited from the workspace: the desktop entry
+# enables the tree-sitter highlighting features, which compile C grammars and
+# would force an NDK toolchain on every mobile build for highlighting the
+# mobile shell does not render yet.
+[dependencies]
+shared.workspace = true
+note-core.workspace = true
+gpui-kit = { version = "0.12", default-features = false, features = ["component", "assets", "gpui-pre"] }
+gpui-mobile = { package = "gpui-pre-mobile", path = "vendor/gpui-mobile" }
+log.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger.workspace = true
+android-activity.workspace = true

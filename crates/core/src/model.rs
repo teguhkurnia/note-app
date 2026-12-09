@@ -254,6 +254,14 @@ pub struct NoteFilter {
     /// ordinary notes carrying the `template` tag, so the marker needs no
     /// separate storage or file format.
     pub templates_only: bool,
+    /// Caps the number of rows returned. `None` means every match.
+    ///
+    /// The desktop renders its list with a virtual list over the full result,
+    /// but a phone screen shows a handful of rows at a time, so a shell that
+    /// pages can ask for a window instead of materialising the whole library.
+    pub limit: Option<usize>,
+    /// Rows to skip before the limit is applied, for paging.
+    pub offset: usize,
 }
 
 /// Tag that marks a note as a reusable template.

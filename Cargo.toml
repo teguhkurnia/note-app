@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app/desktop", "crates/core", "crates/shared"]
+members = ["app/desktop", "app/mobile", "crates/core", "crates/shared"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,9 @@ note-core = { path = "crates/core" }
 # full grammar set so preview code fences keep their highlighting just as they
 # did under syntect.
 gpui-kit = { version = "0.12", features = ["tree-sitter-languages", "tree-sitter-markdown-inline"] }
+log = "0.4"
+android_logger = "0.15"
+android-activity = { version = "0.6", features = ["native-activity"] }
 futures = "0.3"
 reqwest_client = { version = "=0.3.15", package = "gpui-pre-reqwest-client" }
 serde = { version = "1", features = ["derive"] }
@@ -50,3 +53,14 @@ tree-sitter-md = { opt-level = 3 }
 # making the UI crate itself hard to debug.
 note-core = { opt-level = 3 }
 shared = { opt-level = 3 }
+
+# Release settings for the mobile APK/IPA. These live at the workspace root
+# because Cargo ignores `[profile.*]` tables in a member's manifest — a build
+# that only knew about the copy in `app/mobile` produced an unstripped 47 MB
+# `.so` instead of the ~20 MB one these settings give.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

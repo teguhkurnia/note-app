@@ -153,6 +153,11 @@ impl NoteStore {
         self.index.notebooks()
     }
 
+    /// How many live notes each notebook holds.
+    pub fn notebook_counts(&self) -> Result<Vec<(NotebookId, usize)>> {
+        self.index.notebook_counts()
+    }
+
     pub fn add_notebook(&mut self, notebook: &Notebook) -> Result<()> {
         self.index.add_notebook(notebook)
     }

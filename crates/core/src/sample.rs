@@ -4,7 +4,8 @@
 //! every note can delete the folder to get the samples back, and nothing is
 //! ever written over existing files.
 
-use note_core::{Note, NoteStatus, NoteStore, NotebookId};
+use crate::model::{Note, NoteStatus, NotebookId};
+use crate::store::NoteStore;
 use shared::Timestamp;
 
 /// Sample content mirroring the reference design so the UI can be compared
@@ -119,10 +120,10 @@ pub fn populate_if_empty(store: &mut NoteStore) -> shared::Result<()> {
     }
 
     let is_fresh = store
-        .summaries(&note_core::NoteFilter::default())?
+        .summaries(&crate::model::NoteFilter::default())?
         .is_empty()
         && store
-            .summaries(&note_core::NoteFilter::trash_only())?
+            .summaries(&crate::model::NoteFilter::trash_only())?
             .is_empty();
 
     if is_fresh {

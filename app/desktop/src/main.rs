@@ -2,7 +2,6 @@
 
 mod app;
 mod prefs;
-mod seed;
 mod state;
 mod suggestion;
 mod theme;
@@ -38,7 +37,7 @@ fn main() {
         }
     };
 
-    if let Err(err) = seed::populate_if_empty(&mut store) {
+    if let Err(err) = note_core::sample::populate_if_empty(&mut store) {
         tracing::warn!("failed to seed sample notes: {err}");
     }
 

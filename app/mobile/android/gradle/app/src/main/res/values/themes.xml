@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  A native title bar would draw "Notes" over the GPUI content, which renders
+  its own header. NoActionBar leaves the status bar translucent so the Rust
+  shell can pad with the safe-area inset instead of the system drawing one.
+-->
+<resources>
+    <style name="NoteAppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

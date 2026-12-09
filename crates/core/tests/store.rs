@@ -476,3 +476,36 @@ fn templates_are_notes_carrying_the_template_tag() {
     // The ordinary list still shows both.
     assert_eq!(store.summaries(&NoteFilter::default()).unwrap().len(), 2);
 }
+
+#[test]
+fn limit_and_offset_page_through_results() {
+    let (_dir, mut store) = store();
+    for index in 0..5 {
+        note_in(&mut store, "work", &format!("Note {index}"), "");
+    }
+
+    let page = |limit: Option<usize>, offset: usize| {
+        store
+            .summaries(&NoteFilter {
+                limit,
+                offset,
+                ..Default::default()
+            })
+            .unwrap()
+    };
+
+    // No limit keeps the whole list, as every desktop view expects.
+    assert_eq!(page(None, 0).len(), 5);
+    assert_eq!(page(Some(2), 0).len(), 2);
+    assert_eq!(page(Some(2), 4).len(), 1);
+    assert_eq!(page(Some(10), 0).len(), 5);
+
+    // An offset alone must not drop rows: SQLite rejects `OFFSET` without
+    // `LIMIT`, so the filter ignores it instead.
+    assert_eq!(page(None, 3).len(), 5);
+
+    // Paging must be stable: consecutive windows never overlap.
+    let first = page(Some(2), 0);
+    let second = page(Some(2), 2);
+    assert!(first.iter().all(|a| second.iter().all(|b| a.id != b.id)));
+}

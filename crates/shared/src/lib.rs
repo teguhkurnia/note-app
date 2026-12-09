@@ -10,5 +10,5 @@ pub mod theme;
 pub mod time;
 
 pub use error::{Error, Result};
-pub use paths::AppPaths;
+pub use paths::{AppPaths, DATA_DIR_ENV};
 pub use time::Timestamp;
